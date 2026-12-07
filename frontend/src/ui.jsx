@@ -1,12 +1,6 @@
 export const fmt = n => Number(n).toLocaleString('en-US')
 export const usd = n => '$' + fmt(Math.round(n))
 export const short = d => new Date(d + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-export const STATUS_COLOR = { Critical: '#d43f2b', Reorder: '#d99a12', Overstock: '#3b5bdb', Healthy: '#2c7a4b' }
-export const Kpi = ({ v, l, c }) => <div className="kpi" style={{ borderLeftColor: c }}><b>{v}</b><span>{l}</span></div>
-export const Pill = ({ s }) => <span className={'pill ' + s}>{s === 'Critical' ? 'Shortage risk' : s === 'Reorder' ? 'Reorder now' : s}</span>
-export const RISK_STYLE = { High: { bg: '#fde4df', fg: '#a92917' }, Elevated: { bg: '#fdf0cf', fg: '#8a5f00' }, Low: { bg: '#dff2e6', fg: '#1d6238' } }
-export const RiskPill = ({ r }) => <span className="pill" style={{ background: (RISK_STYLE[r] || RISK_STYLE.Low).bg, color: (RISK_STYLE[r] || RISK_STYLE.Low).fg }}>{r}</span>
-
 const ICONS = {
   store: <>
     <path d="M4 10v10h16V10" />
@@ -28,24 +22,6 @@ const ICONS = {
     <circle cx="15" cy="12" r="2" />
     <circle cx="7" cy="18" r="2" />
   </>,
-  upload: <>
-    <path d="M12 16V4" />
-    <path d="m7 9 5-5 5 5" />
-    <path d="M4 20h16" />
-  </>,
-  mail: <>
-    <rect x="3" y="5" width="18" height="14" rx="2" />
-    <path d="m3 7 9 6 9-6" />
-  </>,
-  lock: <>
-    <rect x="4" y="10" width="16" height="10" rx="2" />
-    <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-  </>,
-  shield: <>
-    <path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z" />
-    <path d="m9 12 2 2 4-4" />
-  </>,
-  check: <path d="m5 12 4 4L19 6" />,
   arrow: <>
     <path d="M5 12h14" />
     <path d="m13 6 6 6-6 6" />
@@ -59,24 +35,75 @@ const ICONS = {
     <path d="M15 12H3" />
     <path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
   </>,
-  sparkle: <>
-    <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" />
-    <path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z" />
-  </>,
   database: <>
     <ellipse cx="12" cy="5" rx="8" ry="3" />
     <path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
     <path d="M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" />
   </>,
-  layers: <>
-    <path d="m12 3 9 5-9 5-9-5 9-5Z" />
-    <path d="m3 12 9 5 9-5" />
-    <path d="m3 16 9 5 9-5" />
+  plus: <>
+    <path d="M12 5v14" />
+    <path d="M5 12h14" />
   </>,
-  gauge: <>
-    <path d="M4 15a8 8 0 1 1 16 0" />
-    <path d="m12 15 4-4" />
-    <path d="M4 19h16" />
+  search: <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </>,
+  box: <>
+    <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z" />
+    <path d="m4 7.5 8 4.5 8-4.5" />
+    <path d="M12 12v9" />
+  </>,
+  trendUp: <>
+    <path d="m3 17 6-6 4 4 8-8" />
+    <path d="M15 7h6v6" />
+  </>,
+  trendDown: <>
+    <path d="m3 7 6 6 4-4 8 8" />
+    <path d="M15 17h6v-6" />
+  </>,
+  alert: <>
+    <path d="M12 3 2.5 20h19L12 3Z" />
+    <path d="M12 9v5" />
+    <path d="M12 17h.01" />
+  </>,
+  close: <>
+    <path d="M6 6l12 12" />
+    <path d="M18 6 6 18" />
+  </>,
+  trash: <>
+    <path d="M4 7h16" />
+    <path d="M9 7V5h6v2" />
+    <path d="M6 7l1 13h10l1-13" />
+    <path d="M10 11v5M14 11v5" />
+  </>,
+  info: <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5" />
+    <path d="M12 8h.01" />
+  </>,
+  target: <>
+    <circle cx="12" cy="12" r="8" />
+    <circle cx="12" cy="12" r="4" />
+    <circle cx="12" cy="12" r="1" />
+  </>,
+  package: <>
+    <path d="M4 8h16v12H4z" />
+    <path d="M3 4h18v4H3z" />
+    <path d="M9 12h6" />
+  </>,
+  money: <>
+    <rect x="3" y="6" width="18" height="12" rx="2" />
+    <circle cx="12" cy="12" r="3" />
+    <path d="M6 9h.01M18 15h.01" />
+  </>,
+  clock: <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </>,
+  filter: <>
+    <path d="M3 5h18" />
+    <path d="M6 12h12" />
+    <path d="M10 19h4" />
   </>,
 }
 
@@ -86,9 +113,9 @@ export function Icon({ name, size = 18, className = '' }) {
 
 export function BrandMark({ size = 38 }) {
   return <span className="brand-mark" style={{ width: size, height: size }} aria-hidden="true">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m3 16 4.5-5 4 3L18 6" />
-      <path d="M14 6h4v4" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 19v-6M10 19V9M15 19v-4M20 19V5" />
+      <path d="M3 19h18" />
     </svg>
   </span>
 }

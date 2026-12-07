@@ -1,177 +1,376 @@
-import { useMemo, useState } from 'react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { fmt, usd, short } from './ui';
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Area, Bar, BarChart, CartesianGrid, ComposedChart, Line,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts'
+import { fmt, short, usd, Icon } from './ui.jsx'
 
-const severity = (item) => {
-  if (item.status === 'Critical') return 0;
-  if (item.status === 'Reorder') return 1;
-  if (item.stockout_risk === 'High' || item.stockout_risk === 'Elevated') return 2;
-  if (item.status === 'Overstock') return 3;
-  return 4;
-};
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const STATUS_ORDER = { Critical: 0, Reorder: 1, Overstock: 2, Healthy: 3 }
 
-const labelFor = (item) => {
-  if (item.status === 'Critical') return 'Running Low';
-  if (item.status === 'Reorder') return 'Reorder Now';
-  if (item.status === 'Overstock') return 'Overstocked';
-  if (item.stockout_risk === 'High' || item.stockout_risk === 'Elevated') return 'Running Low';
-  return 'Healthy';
-};
+const statusLabel = item => item.status === 'Critical' ? 'Running low'
+  : item.status === 'Reorder' ? 'Reorder now'
+    : item.status === 'Overstock' ? 'Overstocked' : 'Healthy'
 
-const messageFor = (item) => {
-  const label = labelFor(item);
-  if (label === 'Running Low') return 'Stock may run out before the next delivery.';
-  if (label === 'Reorder Now') return 'Stock is below the level needed for the next delivery.';
-  if (label === 'Overstocked') return 'There is more stock than expected demand needs.';
-  return 'Enough stock for now.';
-};
+const statusKey = item => (item.status || 'Healthy').toLowerCase()
+const daysText = value => value == null || !Number.isFinite(Number(value)) ? '—' : `${fmt(value)} days`
+const signed = value => `${value > 0 ? '+' : ''}${Number(value || 0).toFixed(1)}%`
 
-const statusClass = (item) => item.status || 'Healthy';
-const daysText = (value) => value == null || !Number.isFinite(Number(value)) ? '—' : `${fmt(value)} days`;
-
-function SalesOverview({ data }) {
-  const chartData = data || [];
-  return <section className="owner-panel owner-sales" aria-labelledby="owner-sales-title">
-    <div className="owner-panel-heading">
-      <div><h2 id="owner-sales-title">Sales Overview</h2><p>Recent sales and the forecast</p></div>
-      <div className="owner-legend"><span><i className="actual" />Actual sales</span><span><i className="predicted" />Predicted sales</span></div>
-    </div>
-    {chartData.length ? <div className="owner-chart">
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={chartData} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
-          <CartesianGrid stroke="#e8ece5" vertical={false} />
-          <XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 11, fill: '#738078' }} axisLine={false} tickLine={false} minTickGap={24} />
-          <YAxis tick={{ fontSize: 11, fill: '#738078' }} axisLine={false} tickLine={false} width={42} />
-          <Tooltip labelFormatter={short} formatter={(value, name) => [fmt(value), name === 'actual' ? 'Actual sales' : 'Predicted sales']} contentStyle={{ borderRadius: 8, borderColor: '#dfe5dc', fontSize: 12 }} />
-          <Line type="monotone" dataKey="actual" name="actual" stroke="#397b53" strokeWidth={2} dot={false} connectNulls />
-          <Line type="monotone" dataKey="pred" name="pred" stroke="#93a879" strokeWidth={2} strokeDasharray="5 4" dot={false} connectNulls />
-        </LineChart>
-      </ResponsiveContainer>
-    </div> : <div className="owner-empty">Sales history is not available yet.</div>}
-  </section>;
+function StatusBadge({ item }) {
+  return <span className={`ow-badge ow-badge-${statusKey(item)}`}>{statusLabel(item)}</span>
 }
 
-export default function Owner({ d }) {
-  const [sel, setSel] = useState(d?.items?.[0]?.id ?? null);
-  const [overrides, setOverrides] = useState({});
-  const [sort, setSort] = useState({ key: 'priority', dir: 1 });
+function ChartTip({ active, payload, label }) {
+  if (!active || !payload || !payload.length) return null
+  const get = key => payload.find(row => row.dataKey === key)
+  const actual = get('actual')
+  const pred = get('pred')
+  const band = get('band')
+  return <div className="ow-tip">
+    <b>{short(label)}</b>
+    {actual && <span>Actual <em>{fmt(actual.value)} units</em></span>}
+    {pred && <span>Forecast <em>{fmt(pred.value)} units</em></span>}
+    {Array.isArray(band?.value) && <span>Range <em>{fmt(band.value[0])}–{fmt(band.value[1])}</em></span>}
+  </div>
+}
 
-  const items = d?.items || [];
-  const k = d?.kpis || {};
-  const selected = items.find((item) => item.id === sel) || items[0];
+function demandRows(item) {
+  const rows = []
+  for (const point of item.series || []) {
+    if (point.actual != null) rows.push({ date: point.date, actual: point.actual })
+    else if (point.pred != null) rows.push({ date: point.date, pred: point.pred, band: [point.lo ?? point.pred, point.hi ?? point.pred] })
+  }
+  const lastActual = [...rows].reverse().find(row => row.actual != null)
+  if (lastActual) lastActual.pred = lastActual.actual
+  return rows
+}
+
+function DemandChart({ item, height = 290 }) {
+  const rows = demandRows(item)
+  if (!rows.length) return <div className="ow-empty">No sales history is available for this product yet.</div>
+  return <ResponsiveContainer width="100%" height={height}>
+    <ComposedChart data={rows} margin={{ top: 10, right: 14, left: -10, bottom: 0 }}>
+      <CartesianGrid stroke="#e5e7eb" vertical={false} />
+      <XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} minTickGap={28} />
+      <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} width={40} />
+      <Tooltip content={<ChartTip />} />
+      <Area dataKey="band" stroke="none" fill="#175cd3" fillOpacity={0.12} isAnimationActive={false} />
+      <Line type="monotone" dataKey="actual" name="Actual sales" stroke="#101828" strokeWidth={2} dot={false} connectNulls />
+      <Line type="monotone" dataKey="pred" name="Forecast" stroke="#175cd3" strokeWidth={2.4} strokeDasharray="5 4" dot={false} connectNulls />
+    </ComposedChart>
+  </ResponsiveContainer>
+}
+
+function WeekdayChart({ item }) {
+  const data = DAYS.map((day, index) => ({
+    day,
+    history: item.weekday_history?.[index] ?? 0,
+    forecast: item.weekday_forecast?.[index] ?? 0,
+  }))
+  return <ResponsiveContainer width="100%" height={160}>
+    <BarChart data={data} margin={{ top: 6, right: 6, left: -20, bottom: 0 }}>
+      <CartesianGrid stroke="#e5e7eb" vertical={false} />
+      <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} />
+      <YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} width={34} />
+      <Tooltip formatter={(value, name) => [`${fmt(value)} units`, name]} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} />
+      <Bar dataKey="history" name="Last 4 weeks" fill="#dbe7ff" radius={[3, 3, 0, 0]} />
+      <Bar dataKey="forecast" name="Next 4 weeks" fill="#175cd3" radius={[3, 3, 0, 0]} />
+    </BarChart>
+  </ResponsiveContainer>
+}
+
+function AddProductModal({ onClose, onSubmit, busy, error }) {
+  const [form, setForm] = useState({
+    name: '', category: 'General', price: '', cost: '', lead: 3,
+    stock: '', on_order: 0, daily_demand: '', shelf: 30,
+  })
+  const set = (key, value) => setForm(current => ({ ...current, [key]: value }))
+
+  return <div className="ow-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="ow-modal" role="dialog" aria-modal="true" aria-labelledby="ow-add-title">
+      <div className="ow-modal-head">
+        <div><h2 id="ow-add-title">Add product</h2>
+          <p>Add a product to the catalog. The models will retrain to include it.</p></div>
+        <button type="button" className="ow-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
+      </div>
+      <form className="ow-form" onSubmit={event => { event.preventDefault(); onSubmit(form) }}>
+        <label className="ow-span2">Product name<input autoFocus value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Organic Orange Juice 1L" required /></label>
+        <label>Category<input value={form.category} onChange={e => set('category', e.target.value)} placeholder="Beverages" /></label>
+        <label>Average daily demand (units)<input type="number" min="1" step="1" value={form.daily_demand} onChange={e => set('daily_demand', e.target.value)} placeholder="80" required /></label>
+        <label>Unit selling price ($)<input type="number" min="0.01" step="0.01" value={form.price} onChange={e => set('price', e.target.value)} placeholder="3.50" required /></label>
+        <label>Unit cost ($)<input type="number" min="0" step="0.01" value={form.cost} onChange={e => set('cost', e.target.value)} placeholder="2.20" required /></label>
+        <label>Supplier lead time (days)<input type="number" min="1" max="60" step="1" value={form.lead} onChange={e => set('lead', e.target.value)} required /></label>
+        <label>Current stock (units)<input type="number" min="0" step="1" value={form.stock} onChange={e => set('stock', e.target.value)} placeholder="150" required /></label>
+        <label>Stock on order (units)<input type="number" min="0" step="1" value={form.on_order} onChange={e => set('on_order', e.target.value)} /></label>
+        <label>Shelf life (days)<input type="number" min="1" step="1" value={form.shelf} onChange={e => set('shelf', e.target.value)} /></label>
+        {error && <div className="ow-form-error ow-span2" role="alert">{error}</div>}
+        <div className="ow-modal-actions ow-span2">
+          <span className="ow-form-note"><Icon name="info" size={14} /> Adding a product retrains the full catalog. This takes a few minutes.</span>
+          <button type="button" className="ow-btn ow-btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="ow-btn ow-btn-primary" disabled={busy}>{busy ? 'Adding product…' : 'Add product'}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+}
+
+export default function Owner({ d, onRetrain }) {
+  const items = useMemo(() => d?.items || [], [d])
+  const k = d?.kpis || {}
+  const [sel, setSel] = useState(items[0]?.id ?? null)
+  const [overrides, setOverrides] = useState({})
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('All')
+  const [status, setStatus] = useState('All')
+  const [showAdd, setShowAdd] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [addError, setAddError] = useState('')
+  const [catalog, setCatalog] = useState([])
+
+  useEffect(() => {
+    let alive = true
+    fetch('/api/products').then(r => r.json()).then(payload => { if (alive) setCatalog(payload.products || []) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  const selected = items.find(item => item.id === sel) || items[0]
+  const categories = useMemo(() => [...new Set(items.map(item => item.category))].sort(), [items])
+
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return items.filter(item => {
+      const matchesTerm = !term || `${item.name} ${item.id} ${item.category}`.toLowerCase().includes(term)
+      const matchesCategory = category === 'All' || item.category === category
+      const matchesStatus = status === 'All' || statusLabel(item) === status
+      return matchesTerm && matchesCategory && matchesStatus
+    }).sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || String(a.name).localeCompare(String(b.name)))
+  }, [items, query, category, status])
 
   const attention = useMemo(() => [...items]
-    .filter((item) => severity(item) < 4)
-    .sort((a, b) => severity(a) - severity(b) || (Number(a.cover_days) || 0) - (Number(b.cover_days) || 0))
-    .slice(0, 5), [items]);
-
-  const sortedItems = useMemo(() => [...items].sort((a, b) => {
-    const { key, dir } = sort;
-    if (key === 'priority') return (severity(a) - severity(b)) * dir;
-    if (key === 'name') return String(a.name || a.id).localeCompare(String(b.name || b.id)) * dir;
-    if (key === 'status') return (severity(a) - severity(b)) * dir;
-    const av = Number(a[key]); const bv = Number(b[key]);
-    return ((Number.isFinite(av) ? av : -Infinity) - (Number.isFinite(bv) ? bv : -Infinity)) * dir;
-  }), [items, sort]);
+    .filter(item => (STATUS_ORDER[item.status] ?? 9) < 3 || item.stockout_risk === 'High' || item.stockout_risk === 'Elevated')
+    .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || (Number(a.cover_days) || 0) - (Number(b.cover_days) || 0))
+    .slice(0, 5), [items])
 
   const detail = useMemo(() => {
-    if (!selected) return null;
-    const override = overrides[selected.id] || {};
-    const stock = Math.max(0, Number(override.stock ?? selected.stock) || 0);
-    const onOrder = Math.max(0, Number(override.on_order ?? selected.on_order) || 0);
-    const lead = Math.max(1, Number(override.lead ?? selected.lead) || 1);
-    const service = Number(override.service_level ?? selected.service_level ?? d.service_level) || d.service_level;
-    const unitCost = Math.max(0, Number(override.cost ?? selected.cost) || 0);
-    const forecastRows = (selected.series || []).filter((row) => row.pred !== undefined);
-    const z = service >= 0.99 ? 2.326 : service >= 0.95 ? 1.645 : 1.282;
-    const safety = Math.ceil(z * Math.sqrt((selected.safety ** 2) / (1.645 ** 2) * (lead / selected.lead)));
-    const leadDemand = forecastRows.slice(0, lead).reduce((sum, row) => sum + row.pred, 0);
-    const upperDemand = forecastRows.slice(0, lead).reduce((sum, row) => sum + (row.hi ?? row.pred), 0);
-    const orderQty = Math.max(0, Math.ceil((forecastRows.slice(0, lead + 7).reduce((sum, row) => sum + row.pred, 0) + safety - stock - onOrder) / 10) * 10);
-    let cover = selected.cover_days;
-    let remaining = stock;
-    for (let index = 0; index < forecastRows.length; index += 1) {
-      if (remaining < forecastRows[index].pred) { cover = index; break; }
-      remaining -= forecastRows[index].pred;
+    if (!selected) return null
+    const override = overrides[selected.id] || {}
+    const stock = Math.max(0, Number(override.stock ?? selected.stock) || 0)
+    const onOrder = Math.max(0, Number(override.on_order ?? selected.on_order) || 0)
+    const lead = Math.max(1, Number(override.lead ?? selected.lead) || 1)
+    const service = Number(override.service_level ?? selected.service_level ?? d.service_level) || d.service_level || 0.95
+    const unitCost = Math.max(0, Number(override.cost ?? selected.cost) || 0)
+    const forecast = (selected.series || []).filter(row => row.pred !== undefined)
+    const z = service >= 0.99 ? 2.326 : service >= 0.95 ? 1.645 : 1.282
+    const safety = Math.ceil(z * Math.sqrt(((selected.safety ** 2) / (1.645 ** 2)) * (lead / Math.max(1, selected.lead))))
+    const leadDemand = forecast.slice(0, lead).reduce((sum, row) => sum + row.pred, 0)
+    const upperDemand = forecast.slice(0, lead).reduce((sum, row) => sum + (row.hi ?? row.pred), 0)
+    const orderQty = Math.max(0, Math.ceil((forecast.slice(0, lead + 7).reduce((sum, row) => sum + row.pred, 0) + safety - stock - onOrder) / 10) * 10)
+    let cover = selected.cover_days
+    let remaining = stock
+    for (let index = 0; index < forecast.length; index += 1) {
+      if (remaining < forecast[index].pred) { cover = index; break }
+      remaining -= forecast[index].pred
     }
-    const status = stock < leadDemand ? 'Critical' : stock + onOrder < leadDemand + safety ? 'Reorder' : cover > 14 ? 'Overstock' : 'Healthy';
-    const risk = stock < leadDemand ? 'High' : stock < upperDemand ? 'Elevated' : 'Low';
-    return { stock, onOrder, lead, service, unitCost, daily: forecastRows[0]?.pred || 0, safety, leadDemand, orderQty, cover, status, risk };
-  }, [selected, overrides]);
+    const nextStatus = stock < leadDemand ? 'Critical' : stock + onOrder < leadDemand + safety ? 'Reorder' : cover > 14 ? 'Overstock' : 'Healthy'
+    const risk = stock < leadDemand ? 'High' : stock < upperDemand ? 'Elevated' : 'Low'
+    return { stock, onOrder, lead, service, unitCost, safety, leadDemand, orderQty, cover, status: nextStatus, risk, daily: forecast[0]?.pred || 0 }
+  }, [selected, overrides, d])
 
   const updateOverride = (key, value) => {
-    if (!selected) return;
-    setOverrides((prev) => ({ ...prev, [selected.id]: { ...prev[selected.id], [key]: value } }));
-  };
+    if (!selected) return
+    setOverrides(prev => ({ ...prev, [selected.id]: { ...prev[selected.id], [key]: value } }))
+  }
 
-  const showDetails = (item) => {
-    setSel(item.id);
-    window.setTimeout(() => document.getElementById('owner-product-details')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
-  };
+  const inspect = item => {
+    setSel(item.id)
+    window.setTimeout(() => document.getElementById('ow-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
+  }
 
-  const toggleSort = (key) => setSort((current) => ({ key, dir: current.key === key ? -current.dir : 1 }));
-  const sortButton = (key, label) => <button type="button" className="owner-sort" onClick={() => toggleSort(key)} aria-label={`Sort by ${label}`} aria-sort={sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>{label}{sort.key === key ? <span aria-hidden="true">{sort.dir === 1 ? ' ↑' : ' ↓'}</span> : null}</button>;
+  const submitProduct = async form => {
+    setBusy(true); setAddError('')
+    try {
+      const response = await fetch('/api/products', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || !payload.ok) throw new Error(payload.error || 'Could not add the product.')
+      setShowAdd(false)
+      onRetrain?.()
+    } catch (error) {
+      setAddError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
-  if (!d || !Array.isArray(d.items)) return <div className="owner-dashboard"><div className="owner-empty">Store data could not be loaded. Please refresh and try again.</div></div>;
-  if (!items.length) return <div className="owner-dashboard"><div className="owner-empty">No products are available yet.</div></div>;
+  const removeProduct = async () => {
+    if (!selected || !window.confirm(`Remove ${selected.name} from the catalog? The dashboard will retrain without it.`)) return
+    try {
+      const response = await fetch(`/api/products/${encodeURIComponent(selected.id)}`, { method: 'DELETE' })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || !payload.ok) throw new Error(payload.error || 'Could not remove the product.')
+      onRetrain?.()
+    } catch (error) {
+      window.alert(error.message)
+    }
+  }
 
-  const summaries = [
-    { title: 'Needs Reordering', value: Number(k.critical || 0) + Number(k.reorder || 0), note: 'Products to order' },
-    { title: 'Running Low', value: items.filter((item) => item.status === 'Critical' || item.stockout_risk === 'High' || item.stockout_risk === 'Elevated').length, note: 'At risk of running out' },
-    { title: 'Healthy Stock', value: k.healthy ?? items.filter((item) => statusClass(item) === 'Healthy').length, note: 'Enough stock for now' },
-    { title: 'Overstocked', value: k.overstock ?? items.filter((item) => item.status === 'Overstock').length, note: 'More than currently needed' },
-  ];
+  if (!d || !Array.isArray(d.items)) return <div className="ow-empty">Store data could not be loaded. Please refresh and try again.</div>
+  if (!items.length) return <div className="ow-empty">No products are available yet.</div>
 
-  return <main className="owner-dashboard">
-    <header className="owner-page-heading"><div><span className="owner-eyebrow">STORE OVERVIEW</span><h1>Good day. Here’s your stock at a glance.</h1><p>See what needs attention and what you may need to order.</p></div><span className="owner-product-count">{fmt(items.length)} products</span></header>
+  const isCustom = catalog.find(product => product.id === selected?.id)?.custom
+  const detailItem = detail ? { ...selected, status: detail.status, stockout_risk: detail.risk } : selected
+  const summaryCards = [
+    { label: 'Products', value: fmt(items.length), note: `${categories.length} categories`, icon: 'package', tone: 'plain' },
+    { label: 'Needs reorder', value: fmt((k.critical || 0) + (k.reorder || 0)), note: 'Review today', icon: 'alert', tone: ((k.critical || 0) + (k.reorder || 0)) ? 'warn' : 'ok' },
+    { label: 'Low stock', value: fmt(k.low_risk ?? 0), note: 'At risk of running out', icon: 'trendDown', tone: (k.low_risk ?? 0) ? 'warn' : 'ok' },
+    { label: 'Overstock', value: fmt(k.overstock ?? 0), note: 'Above target cover', icon: 'box', tone: 'info' },
+    { label: 'Inventory value', value: usd(k.inventory_value ?? 0), note: 'At purchase cost', icon: 'money', tone: 'plain' },
+    { label: '28-day demand', value: `${fmt(k.units_28 ?? 0)} units`, note: `≈ ${usd(k.revenue_28 ?? 0)} in sales`, icon: 'trendUp', tone: 'ok' },
+  ]
 
-    <section className="owner-summary" aria-label="Inventory summary">
-      {summaries.map((item) => <article className="owner-summary-card" key={item.title}><span>{item.title}</span><strong>{fmt(item.value)}</strong><small>{item.note}</small></article>)}
+  return <div className="ow-page">
+    <header className="ow-page-head">
+      <div>
+        <h1>Store overview</h1>
+        <p>Inventory, demand and reorder recommendations for the demo supermarket.</p>
+      </div>
+      <div className="ow-head-actions">
+        <button type="button" className="ow-btn ow-btn-primary" onClick={() => { setAddError(''); setShowAdd(true) }}><Icon name="plus" size={16} /> Add product</button>
+      </div>
+    </header>
+
+    <section className="ow-kpis" aria-label="Store summary">
+      {summaryCards.map(card => <article key={card.label} className={`ow-kpi ow-kpi-${card.tone}`}>
+        <span className="ow-kpi-icon"><Icon name={card.icon} size={17} /></span>
+        <div><span>{card.label}</span><strong>{card.value}</strong><small>{card.note}</small></div>
+      </article>)}
     </section>
 
-    <div className="owner-main-grid">
-      <section className="owner-panel owner-attention" aria-labelledby="owner-attention-title">
-        <div className="owner-panel-heading"><div><h2 id="owner-attention-title">Needs Your Attention</h2><p>Your most urgent stock decisions</p></div><a href="#owner-all-products" className="owner-text-link">View all products <span aria-hidden="true">→</span></a></div>
-        {attention.length ? <div className="owner-attention-list">{attention.map((item) => <article className="owner-attention-row" key={item.id}>
-          <div className="owner-attention-product"><div className="owner-product-name">{item.name || item.id}</div><span className={`owner-status ${statusClass(item)}`}>{labelFor(item)}</span><p>{messageFor(item)}</p></div>
-          <div className="owner-attention-stock"><span>Stock available</span><strong>{fmt(item.stock)}</strong></div>
-          <div className="owner-attention-stock"><span>Estimated days left</span><strong>{daysText(item.cover_days)}</strong></div>
-          <div className="owner-attention-order"><span>Recommended order</span><strong>{Number(item.order_qty) > 0 ? fmt(item.order_qty) : '—'}</strong></div>
-          <button type="button" className="owner-view-button" onClick={() => showDetails(item)}>View details</button>
-        </article>)}</div> : <div className="owner-empty">All products are in good shape. There are no urgent actions right now.</div>}
+    <div className="ow-main-grid">
+      <section className="ow-card" aria-labelledby="ow-outlook-title">
+        <div className="ow-card-head">
+          <div><h2 id="ow-outlook-title">Demand forecast</h2><p>Recent sales and the next 28 days.</p></div>
+          <select className="ow-select" value={selected?.id || ''} onChange={event => setSel(event.target.value)} aria-label="Choose a product">
+            {items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </div>
+        {selected && <>
+          <div className="ow-outlook-stats">
+            <div><span>Avg. daily forecast</span><b>{fmt(selected.avg_daily ?? 0)} units</b></div>
+            <div><span>Next 28 days</span><b>{fmt(selected.forecast_28 ?? 0)} units</b></div>
+            <div><span>Trend vs last 28 days</span><b className={(selected.trend_pct ?? 0) >= 0 ? 'up' : 'down'}>{signed(selected.trend_pct ?? 0)}</b></div>
+            <div><span>Forecast model</span><b>{selected.model}</b></div>
+            <div><span>Backtest accuracy</span><b>{selected.confidence ?? 0}%</b></div>
+          </div>
+          <DemandChart item={selected} />
+          <div className="ow-chart-legend"><span><i className="actual" /> Actual sales</span><span><i className="forecast" /> Forecast</span><span><i className="band" /> Confidence range</span></div>
+          <p className="ow-explain"><Icon name="info" size={15} /> {selected.model} had the lowest validation error for {selected.name}: {selected.mape}% average error versus {selected.baseline_mape ?? '—'}% for a same-day-last-week baseline. The shaded band shows the expected range as the forecast goes further out.</p>
+        </>}
       </section>
-      <SalesOverview data={d.total} />
+
+      <section className="ow-card" aria-labelledby="ow-attention-title">
+        <div className="ow-card-head">
+          <div><h2 id="ow-attention-title">Priority actions</h2><p>Products that need a decision.</p></div>
+          <span className="ow-count">{attention.length} items</span>
+        </div>
+        {attention.length ? <div className="ow-attention-list">
+          {attention.map(item => <button type="button" key={item.id} className="ow-attention-row" onClick={() => inspect(item)}>
+            <span className="ow-attention-dot" data-status={statusKey(item)} />
+            <span className="ow-attention-body">
+              <b>{item.name}</b>
+              <small>{item.message}</small>
+            </span>
+            <span className="ow-attention-meta"><StatusBadge item={item} /><em>{daysText(item.cover_days)}</em></span>
+            <Icon name="arrow" size={16} />
+          </button>)}
+        </div> : <div className="ow-empty">Everything looks healthy — there are no urgent actions right now.</div>}
+      </section>
     </div>
 
-    <section className="owner-panel owner-products" id="owner-all-products" aria-labelledby="owner-products-title">
-      <div className="owner-panel-heading"><div><h2 id="owner-products-title">All Products</h2><p>Current inventory and recommended orders</p></div><span className="owner-table-count">{fmt(items.length)} products</span></div>
-      <div className="owner-table-wrap"><table className="owner-table"><thead><tr>
-        <th>{sortButton('name', 'Product')}</th><th>{sortButton('stock', 'Stock Available')}</th><th>{sortButton('cover_days', 'Days Remaining')}</th><th>{sortButton('status', 'Status')}</th><th>{sortButton('order_qty', 'Recommended Order')}</th>
-      </tr></thead><tbody>{sortedItems.map((item) => <tr key={item.id} className={sel === item.id ? 'selected' : ''} onClick={() => setSel(item.id)}>
-        <td data-label="Product"><button type="button" className="owner-product-link" onClick={(event) => { event.stopPropagation(); setSel(item.id); }}>{item.name || item.id}</button></td>
-        <td data-label="Stock Available">{fmt(item.stock)}</td><td data-label="Days Remaining">{daysText(item.cover_days)}</td>
-        <td data-label="Status"><span className={`owner-status ${statusClass(item)}`}>{labelFor(item)}</span></td><td data-label="Recommended Order">{Number(item.order_qty) > 0 ? fmt(item.order_qty) : '—'}</td>
-      </tr>)}</tbody></table></div>
+    <section className="ow-card" aria-labelledby="ow-catalog-title">
+      <div className="ow-card-head">
+        <div><h2 id="ow-catalog-title">Products</h2><p>{fmt(items.length)} products in the demo catalog. Select a row to see details.</p></div>
+      </div>
+      <div className="ow-toolbar">
+        <label className="ow-search"><Icon name="search" size={15} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search products or categories" /></label>
+        <label className="ow-filter"><Icon name="filter" size={14} /><select value={category} onChange={event => setCategory(event.target.value)}>{['All', ...categories].map(value => <option key={value} value={value}>{value === 'All' ? 'All categories' : value}</option>)}</select></label>
+        <label className="ow-filter"><Icon name="target" size={14} /><select value={status} onChange={event => setStatus(event.target.value)}>{['All', 'Running low', 'Reorder now', 'Overstocked', 'Healthy'].map(value => <option key={value} value={value}>{value === 'All' ? 'All statuses' : value}</option>)}</select></label>
+        <span className="ow-toolbar-count">{filtered.length} shown</span>
+      </div>
+      <div className="ow-table-wrap">
+        <table className="ow-table">
+          <thead><tr><th>Product</th><th>Stock</th><th>Days left</th><th>Next 28 days</th><th>Status</th><th>Order</th><th>Value</th></tr></thead>
+          <tbody>
+            {filtered.map(item => <tr key={item.id} className={sel === item.id ? 'selected' : ''} onClick={() => setSel(item.id)}>
+              <td className="ow-product-cell"><b>{item.name}</b><small>{item.category}</small></td>
+              <td>{fmt(item.stock)} <small>+{fmt(item.on_order)} on order</small></td>
+              <td>{daysText(item.cover_days)}</td>
+              <td>{fmt(item.forecast_28)} <small>@ {item.avg_daily}/day</small></td>
+              <td><StatusBadge item={item} /></td>
+              <td>{item.order_qty > 0 ? <b>{fmt(item.order_qty)}</b> : '—'}</td>
+              <td>{usd(item.stock_value)}</td>
+            </tr>)}
+            {!filtered.length && <tr><td colSpan={7}><div className="ow-empty">No products match those filters.</div></td></tr>}
+          </tbody>
+        </table>
+      </div>
     </section>
 
-    {selected && detail && <section className="owner-panel owner-details" id="owner-product-details" aria-labelledby="owner-details-title">
-      <div className="owner-panel-heading"><div><span className="owner-eyebrow">PRODUCT DETAILS</span><h2 id="owner-details-title">{selected.name || selected.id}</h2><p>{messageFor({ ...selected, status: detail.status, stockout_risk: detail.risk })}</p></div><span className={`owner-status ${detail.status}`}>{labelFor({ ...selected, status: detail.status, stockout_risk: detail.risk })}</span></div>
-      <div className="owner-detail-metrics">
-        <div><span>Stock available</span><strong>{fmt(detail.stock)}</strong></div><div><span>On order</span><strong>{fmt(detail.onOrder)}</strong></div><div><span>Estimated days remaining</span><strong>{daysText(detail.cover)}</strong></div><div><span>Recommended order</span><strong>{detail.orderQty > 0 ? fmt(detail.orderQty) : 'No order needed'}</strong></div>
-      </div>
-      <p className="owner-detail-note">Order estimate uses this product’s expected sales before delivery and current stock on hand and on order.</p>
-      <details className="owner-assumptions"><summary>Adjust planning assumptions</summary><p>These changes update this estimate on your screen only; they do not change your saved inventory.</p>
-        <div className="owner-input-grid">
-          <label>Stock available<input type="number" min="0" value={detail.stock} onChange={(event) => updateOverride('stock', Number(event.target.value))} /></label>
-          <label>Stock on order<input type="number" min="0" value={detail.onOrder} onChange={(event) => updateOverride('on_order', Number(event.target.value))} /></label>
-          <label>Delivery lead time (days)<input type="number" min="1" value={detail.lead} onChange={(event) => updateOverride('lead', Number(event.target.value))} /></label>
-          <label>Service level (%)<input type="number" min="50" max="99.9" step="0.1" value={Number(detail.service) <= 1 ? Number(detail.service) * 100 : detail.service} onChange={(event) => updateOverride('service_level', Number(event.target.value) / 100)} /></label>
-          <label>Product cost<input type="number" min="0" step="0.01" value={detail.unitCost} onChange={(event) => updateOverride('cost', Number(event.target.value))} /></label>
+    {selected && detail && <section className="ow-card ow-detail" id="ow-detail" aria-labelledby="ow-detail-title">
+      <div className="ow-card-head">
+        <div><h2 id="ow-detail-title">{selected.name}</h2>
+          <p>{selected.category} · {fmt(selected.history_days ?? 0)} days of history · {selected.model} forecast</p></div>
+        <div className="ow-detail-head-right">
+          <StatusBadge item={detailItem} />
+          {isCustom && <button type="button" className="ow-btn ow-btn-danger" onClick={removeProduct}><Icon name="trash" size={14} /> Remove</button>}
         </div>
-        <div className="owner-assumption-result"><span>Estimated purchase cost</span><strong>{usd(detail.orderQty * detail.unitCost)}</strong></div>
-      </details>
+      </div>
+
+      <div className="ow-detail-grid">
+        <div className="ow-detail-main">
+          <DemandChart item={selected} height={300} />
+          <div className="ow-chart-legend"><span><i className="actual" /> Actual sales</span><span><i className="forecast" /> Forecast</span><span><i className="band" /> Confidence range</span></div>
+        </div>
+        <aside className="ow-detail-side">
+          <div className={`ow-reco ow-reco-${detail.status.toLowerCase()}`}>
+            <span>Recommended action</span>
+            <b>{detail.orderQty > 0 ? `Order ${fmt(detail.orderQty)} units` : 'No order needed'}</b>
+            <p>{selected.message}</p>
+            {detail.orderQty > 0 && <div className="ow-reco-cost"><span>Estimated purchase cost</span><strong>{usd(detail.orderQty * detail.unitCost)}</strong></div>}
+          </div>
+          <div className="ow-mini-stats">
+            <div><span>Current stock</span><b>{fmt(detail.stock)}</b></div>
+            <div><span>On order</span><b>{fmt(detail.onOrder)}</b></div>
+            <div><span>Days of cover</span><b>{daysText(detail.cover)}</b></div>
+            <div><span>Supplier lead time</span><b>{detail.lead} days</b></div>
+            <div><span>Safety stock</span><b>{fmt(detail.safety)}</b></div>
+            <div><span>Reorder point</span><b>{fmt(selected.rop)}</b></div>
+          </div>
+          <p className="ow-explain"><Icon name="info" size={15} /> Forecast demand over the lead time is {fmt(detail.leadDemand)} units. Safety stock ({fmt(detail.safety)}) covers demand variability at a {Math.round(detail.service * 100)}% service level, so the reorder point is {fmt(selected.rop)} units.</p>
+        </aside>
+      </div>
+
+      <div className="ow-detail-lower">
+        <div className="ow-weekday">
+          <h3>Typical week</h3>
+          <p>Average units sold by weekday — the forecast keeps the weekly rhythm your customers already show.</p>
+          <WeekdayChart item={selected} />
+        </div>
+        <details className="ow-assumptions">
+          <summary>Adjust planning assumptions</summary>
+          <p>These values only update the estimate on this screen; they do not change saved inventory.</p>
+          <div className="ow-input-grid">
+            <label>Stock available<input type="number" min="0" value={detail.stock} onChange={event => updateOverride('stock', Number(event.target.value))} /></label>
+            <label>Stock on order<input type="number" min="0" value={detail.onOrder} onChange={event => updateOverride('on_order', Number(event.target.value))} /></label>
+            <label>Lead time (days)<input type="number" min="1" value={detail.lead} onChange={event => updateOverride('lead', Number(event.target.value))} /></label>
+            <label>Service level (%)<input type="number" min="50" max="99.9" step="0.1" value={detail.service <= 1 ? Number((detail.service * 100).toFixed(1)) : detail.service} onChange={event => updateOverride('service_level', Number(event.target.value) / 100)} /></label>
+            <label>Unit cost ($)<input type="number" min="0" step="0.01" value={detail.unitCost} onChange={event => updateOverride('cost', Number(event.target.value))} /></label>
+          </div>
+        </details>
+      </div>
     </section>}
 
-    <details className="owner-financials"><summary>Financial overview</summary><div><span>Estimated purchase cost for recommended orders <strong>{usd(k.order_cost)}</strong></span><span>Expected sales over the next 7 days <strong>{usd(k.revenue_7)}</strong></span></div></details>
-  </main>;
+    {showAdd && <AddProductModal onClose={() => setShowAdd(false)} onSubmit={submitProduct} busy={busy} error={addError} />}
+  </div>
 }

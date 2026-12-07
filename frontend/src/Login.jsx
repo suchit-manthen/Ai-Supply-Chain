@@ -4,23 +4,23 @@ import { BrandMark, Icon } from './ui.jsx'
 export const DEMO_ACCOUNTS = {
   owner: {
     role: 'owner',
-    roleLabel: 'Store Owner',
+    roleLabel: 'Store owner',
     name: 'Maya Chen',
     initials: 'MC',
     email: 'owner@stocksense.demo',
     password: 'owner123',
     workspace: 'Greenway Market',
-    note: 'Inventory, reorder points & supplier scenarios',
+    note: 'Inventory, demand and reorder planning',
   },
   analyst: {
     role: 'analyst',
-    roleLabel: 'ML Analyst',
+    roleLabel: 'Analyst',
     name: 'Alex Rivera',
     initials: 'AR',
     email: 'analyst@stocksense.demo',
     password: 'analyst123',
-    workspace: 'Forecasting Lab',
-    note: 'Model selection, validation & run monitoring',
+    workspace: 'Forecasting',
+    note: 'Model evaluation and monitoring',
   },
 }
 
@@ -54,7 +54,7 @@ export function saveSession(session) {
   try {
     window.localStorage.setItem(SESSION_KEY, JSON.stringify(session))
   } catch {
-    // A private browser session may block storage; the in-memory session still works.
+    // Storage can be blocked in a private browser; the in-memory session still works.
   }
 }
 
@@ -68,14 +68,13 @@ export function clearSession() {
 
 function RoleOption({ account, selected, onSelect }) {
   return <button type="button" role="radio" aria-checked={selected}
-    className={`role-option ${account.role} ${selected ? 'on' : ''}`} onClick={() => onSelect(account.role)}>
-    <span className="role-option-top">
-      <span className="role-icon"><Icon name={account.role === 'owner' ? 'store' : 'chart'} size={17} /></span>
-      <span className="role-check">{selected && <Icon name="check" size={12} />}</span>
+    className={`role-option ${selected ? 'on' : ''}`} onClick={() => onSelect(account.role)}>
+    <span className="role-option-title">
+      <Icon name={account.role === 'owner' ? 'store' : 'chart'} size={15} />
+      <b>{account.roleLabel}</b>
     </span>
-    <b>{account.roleLabel}</b>
     <small>{account.note}</small>
-    <span className="role-creds"><span>{account.email}</span><span>{account.password}</span></span>
+    <span className="role-creds">{account.email} · {account.password}</span>
   </button>
 }
 
@@ -85,7 +84,6 @@ export default function Login({ onSignIn }) {
   const [password, setPassword] = useState(DEMO_ACCOUNTS.owner.password)
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
-  const active = DEMO_ACCOUNTS[role]
 
   const chooseRole = nextRole => {
     const account = DEMO_ACCOUNTS[nextRole]
@@ -100,71 +98,54 @@ export default function Login({ onSignIn }) {
     event.preventDefault()
     const normalizedEmail = email.trim().toLowerCase()
     if (!normalizedEmail || !password) {
-      setError('Enter your email address and password to continue.')
+      setError('Enter your email address and password.')
       return
     }
     const account = Object.values(DEMO_ACCOUNTS).find(item => item.email === normalizedEmail && item.password === password)
     if (!account) {
-      setError('Those details do not match a demo account. Use the credentials shown on the role cards above.')
+      setError('Those details do not match a demo account.')
       return
     }
     if (account.role !== role) {
-      setError(`Those credentials belong to the ${account.roleLabel} workspace. Select ${account.roleLabel} above and try again.`)
+      setError(`Select the ${account.roleLabel} workspace to use these credentials.`)
       return
     }
     setError('')
     onSignIn(account)
   }
 
-  return <div className="auth-shell">
-    <aside className="auth-story">
-      <div className="auth-brand"><BrandMark size={44} /><div><b>StockSense</b><small>AI supply chain intelligence</small></div></div>
-
-      <div className="auth-story-copy">
-        <span className="auth-eyebrow"><i /> DEMAND PLANNING, SIMPLIFIED</span>
-        <h1>Know what’s next.<span>Stock what matters.</span></h1>
-        <p>Turn daily sales into a clear 28-day demand plan. StockSense compares four forecasting models, surfaces the right reorder points and lets you stress-test the week ahead.</p>
-        <ul className="auth-feature-list">
-          <li><span><Icon name="store" size={17} /></span><div><b>One clear store view</b><small>See what is running low, what to order and what can wait.</small></div></li>
-          <li><span><Icon name="layers" size={17} /></span><div><b>Model selection that explains itself</b><small>ARIMA, Prophet, XGBoost and Random Forest evaluated per SKU.</small></div></li>
-          <li><span><Icon name="gauge" size={17} /></span><div><b>What-if supply scenarios</b><small>Test demand spikes, supplier delays and stock changes before they happen.</small></div></li>
-        </ul>
+  return <div className="auth-page">
+    <div className="auth-card">
+      <div className="auth-brand">
+        <BrandMark size={28} />
+        <div><b>StockSense</b><small>Demand forecasting and inventory</small></div>
       </div>
 
-      <div className="auth-proof" aria-label="Platform highlights">
-        <div><b>28</b><span>day forecast horizon</span></div>
-        <div><b>4</b><span>models compared</span></div>
-        <div><b>95%</b><span>default service level</span></div>
+      <h1>Sign in</h1>
+      <p className="auth-sub">Select a workspace to open the demo.</p>
+
+      <div className="role-options" role="radiogroup" aria-label="Workspace">
+        {Object.values(DEMO_ACCOUNTS).map(account => <RoleOption key={account.role} account={account} selected={role === account.role} onSelect={chooseRole} />)}
       </div>
-    </aside>
 
-    <section className="auth-panel">
-      <div className="auth-card">
-        <div className="auth-card-head">
-          <span className="auth-secure"><Icon name="shield" size={13} /> Secure demo workspace</span>
-          <span className="auth-version">v1.0</span>
-        </div>
-        <h2>Welcome back</h2>
-        <p className="auth-sub">Choose a workspace, then sign in to continue.</p>
+      <form className="auth-form" onSubmit={submit} noValidate>
+        <label htmlFor="login-email">Email address
+          <input id="login-email" className="auth-input" type="email" autoComplete="username"
+            value={email} onChange={event => { setEmail(event.target.value); setError('') }} />
+        </label>
+        <label htmlFor="login-password">Password
+          <span className="auth-password">
+            <input id="login-password" className="auth-input" type={showPassword ? 'text' : 'password'} autoComplete="current-password"
+              value={password} onChange={event => { setPassword(event.target.value); setError('') }} />
+            <button type="button" onClick={() => setShowPassword(value => !value)}>{showPassword ? 'Hide' : 'Show'}</button>
+          </span>
+        </label>
+        {error && <div className="auth-error" role="alert">{error}</div>}
+        <button className="auth-submit" type="submit">Sign in</button>
+      </form>
 
-        <div className="role-options" role="radiogroup" aria-label="Demo workspace">
-          {Object.values(DEMO_ACCOUNTS).map(account => <RoleOption key={account.role} account={account} selected={role === account.role} onSelect={chooseRole} />)}
-        </div>
-
-        <form className="auth-form" onSubmit={submit} noValidate>
-          <label htmlFor="login-email">Email address
-            <span className="auth-input"><Icon name="mail" size={17} /><input id="login-email" type="email" autoComplete="username" value={email} onChange={event => { setEmail(event.target.value); setError('') }} placeholder="you@company.com" /></span>
-          </label>
-          <label htmlFor="login-password">Password
-            <span className="auth-input"><Icon name="lock" size={17} /><input id="login-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={event => { setPassword(event.target.value); setError('') }} placeholder="Enter your password" /><button type="button" className="auth-reveal" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button></span>
-          </label>
-          {error && <div className="auth-error" role="alert">{error}</div>}
-          <button className="auth-submit" type="submit"><span>Sign in as {active.roleLabel}</span><Icon name="arrow" size={18} /></button>
-        </form>
-
-        <p className="auth-note"><b>Demo credentials</b> are prefilled when you choose a workspace. This demo keeps your session in this browser only — it is not a production authentication system.</p>
-      </div>
-      <p className="auth-foot">StockSense · AI supply chain forecasting demo</p>
-    </section>
+      <p className="auth-note">Demo credentials are filled automatically. The session is stored in this browser only and is not production authentication.</p>
+    </div>
+    <p className="auth-foot">StockSense demo</p>
   </div>
 }

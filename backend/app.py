@@ -1,23 +1,24 @@
-"""Flask API.
+"""Flask API for the StockSense demo.
 
-Serves the latest persisted training run from SQLite and accepts user-uploaded
-supermarket CSVs. Training is a separate job (pipeline.py / train.py), started by
+Serves the latest persisted training run from SQLite and exposes the store
+catalog. Training is a separate job (pipeline.py / train.py), started by
 POST /api/train or POST /api/retrain; the API never trains on startup.
+
+The demo uses the built-in synthetic supermarket dataset only. Store owners can
+add products, which are persisted in backend/data/catalog.json and included the
+next time the pipeline runs.
 """
 import threading
 
-from flask import Flask, jsonify, request, Response
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 
+import catalog
 import db
-import data_upload
-from data_adapters import favorita, generic, store_family
 import monitoring
 import simulator
-from config import SERVICE_LEVEL, UPLOAD_MIN_TRAIN_DAYS, HOLDING_RATE, ORDERING_COST
-from inventory import service_z
+from config import HOLDING_RATE, ORDERING_COST
 from pipeline import train
-from data import PRODUCTS
 from views import owner_view, analyst_view  # noqa: F401  re-exported for backwards compatibility
 
 app = Flask(__name__)
@@ -87,6 +88,58 @@ def status():
                        data_source=STATE["data_source"])
 
 
+# ---------------------------------------------------------------- catalog ----
+
+@app.get("/api/products")
+def products():
+    """The built-in demo catalog plus any products the owner has added."""
+    return jsonify(products=[catalog.public(product) for product in catalog.all_products()],
+                   builtin=len(catalog.builtin_ids()))
+
+
+@app.post("/api/products")
+def add_product():
+    body = request.get_json(silent=True) or {}
+    try:
+        product = catalog.add_product(body)
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, product=catalog.public(product))
+
+
+@app.delete("/api/products/<product_id>")
+def delete_product(product_id):
+    try:
+        catalog.remove_product(product_id)
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------- dashboards ----
+
+def _payload(key):
+    load_latest()
+    with LOCK:
+        if STATE["status"] == "ready" and STATE["data"] is not None:
+            return STATE["data"][key], None
+        return None, STATE["status"]
+
+
+@app.get("/api/owner")
+def owner():
+    data, st = _payload("owner")
+    return jsonify(data) if data is not None else (jsonify(status=st), 202)
+
+
+@app.get("/api/analyst")
+def analyst():
+    data, st = _payload("analyst")
+    return jsonify(data) if data is not None else (jsonify(status=st), 202)
+
+
+# -------------------------------------------------------------- simulator ----
+
 def _simulator_items():
     """Expose SKUs backed by the currently saved forecast; never fit models here."""
     load_latest()
@@ -95,7 +148,7 @@ def _simulator_items():
         source = STATE.get("data_source")
     if not owner:
         return None, source
-    definitions = {str(product["id"]): product for product in PRODUCTS}
+    definitions = {str(product["id"]): product for product in catalog.all_products()}
     items = []
     for item in owner.get("items", []):
         forecasts = [row.get("pred") for row in item.get("series", []) if row.get("pred") is not None]
@@ -175,258 +228,21 @@ def simulator_run():
                        "forecast_note": "Uses the saved 28-day model forecast; days beyond it repeat the last 7-day forecast pattern."})
 
 
-def _payload(key):
-    load_latest()
-    with LOCK:
-        if STATE["status"] == "ready" and STATE["data"] is not None:
-            return STATE["data"][key], None
-        return None, STATE["status"]
-
-
-@app.get("/api/owner")
-def owner():
-    data, st = _payload("owner")
-    return jsonify(data) if data is not None else (jsonify(status=st), 202)
-
-
-@app.get("/api/analyst")
-def analyst():
-    data, st = _payload("analyst")
-    return jsonify(data) if data is not None else (jsonify(status=st), 202)
-
-
-@app.get("/api/sample-csv")
-def sample_csv_route():
-    """Downloadable template showing the expected CSV format."""
-    return Response(data_upload.sample_csv(), mimetype="text/csv",
-                    headers={"Content-Disposition": "attachment; filename=stocksense_sample.csv"})
-
-
-@app.post("/api/upload")
-def upload():
-    """Validate + normalize an uploaded CSV; returns a preview and detected info."""
-    f = request.files.get("file")
-    if f is None:
-        return jsonify(ok=False, errors=["No file was uploaded."], warnings=[], detected={}, optional={}, preview=[])
-    # Favorita's raw transaction file may contain millions of rows. Route it
-    # into the chunked adapter before the generic normalized-row validator.
-    header = f.stream.readline(64 * 1024)
-    f.stream.seek(0)
-    if favorita.is_favorita_header(header):
-        try:
-            dataset_id, path, size = favorita.save_upload(f.stream)
-            metadata = favorita.inspect(path)
-            favorita.save_metadata(dataset_id, metadata)
-        except Exception as e:
-            if "dataset_id" in locals():
-                favorita.discard_upload(dataset_id)
-            return jsonify(ok=False, errors=[str(e)], warnings=[], detected={}, optional={}, preview=[])
-        return jsonify(ok=True, adapter="favorita", dataset_id=dataset_id,
-                       size_bytes=size, dataset=metadata)
-    if store_family.is_store_family_header(header):
-        try:
-            dataset_id, path, size = store_family.save_upload(f.stream)
-            metadata = store_family.inspect(path)
-            store_family.save_metadata(dataset_id, metadata)
-        except Exception as e:
-            if "dataset_id" in locals():
-                store_family.discard_upload(dataset_id)
-            return jsonify(ok=False, errors=[str(e)], warnings=[], detected={}, optional={}, preview=[])
-        return jsonify(ok=True, adapter="store_family", dataset_id=dataset_id,
-                       size_bytes=size, dataset=metadata)
-    # Every other CSV (including the canonical date/product/sales shape) is
-    # profiled so the UI can walk the user through mapping, quality and filters.
-    try:
-        dataset_id, path, size = generic.save_upload(f.stream)
-        prof = generic.profile(path)
-        if prof.get("required", {}).get("satisfied"):
-            try:
-                prof["quality"] = generic.inspect(path, prof.get("mapping"))  # full-file, chunked
-            except Exception:
-                prof["quality"] = None
-        generic.save_metadata(dataset_id, prof)
-    except Exception as e:
-        if "dataset_id" in locals():
-            generic.discard(dataset_id)
-        return jsonify(ok=False, errors=[str(e)], warnings=[], detected={}, optional={}, preview=[])
-    return jsonify(ok=True, adapter="generic", dataset_id=dataset_id, size_bytes=size,
-                   profile=prof, preview=prof.get("preview", []))
-
-
-@app.post("/api/favorita/upload")
-def favorita_upload():
-    """Accept a large Favorita train.csv incrementally and return file metadata."""
-    f = request.files.get("file")
-    if f is None:
-        return jsonify(ok=False, error="Choose a CSV file to upload."), 400
-    try:
-        dataset_id, path, size = favorita.save_upload(f.stream)
-        metadata = favorita.inspect(path)
-        favorita.save_metadata(dataset_id, metadata)
-    except Exception as e:
-        if "dataset_id" in locals():
-            favorita.discard_upload(dataset_id)
-        return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset_id=dataset_id, size_bytes=size, dataset=metadata)
-
-
-@app.get("/api/favorita/datasets/<dataset_id>")
-def favorita_dataset(dataset_id):
-    """Read saved file metadata, optionally returning item ids for one store."""
-    if not favorita.exists(dataset_id):
-        return jsonify(ok=False, error="Unknown dataset. Upload the CSV again."), 404
-    metadata = favorita.load_metadata(dataset_id) or {}
-    store = request.args.get("store_nbr")
-    if store is not None:
-        try:
-            metadata["store_items"] = favorita.available_items(favorita.raw_path(dataset_id), store)
-        except Exception as e:
-            return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset=metadata)
-
-
-@app.post("/api/favorita/datasets/<dataset_id>/prepare")
-def favorita_prepare(dataset_id):
-    """Prepare a bounded, user-selected subset in the existing pipeline format."""
-    if not favorita.exists(dataset_id):
-        return jsonify(ok=False, error="Unknown dataset. Upload the CSV again."), 404
-    body = request.get_json(silent=True) or {}
-    try:
-        normalized, detected = favorita.prepare(
-            favorita.raw_path(dataset_id), body.get("store_nbr"), body.get("item_nbrs") or [],
-            body.get("start_date"), body.get("end_date"))
-        data_upload.save_dataset(dataset_id, normalized)
-        data_upload.save_meta(dataset_id, dict(detected=detected, optional={}, warnings=detected["warnings"],
-                                               adapter="favorita", store_nbr=detected["store_nbr"]))
-    except Exception as e:
-        return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset_id=dataset_id, detected=detected)
-
-
-@app.post("/api/store-family/upload")
-def store_family_upload():
-    """Accept a large store/family train.csv incrementally and return file metadata."""
-    f = request.files.get("file")
-    if f is None:
-        return jsonify(ok=False, error="Choose a CSV file to upload."), 400
-    try:
-        dataset_id, path, size = store_family.save_upload(f.stream)
-        metadata = store_family.inspect(path)
-        store_family.save_metadata(dataset_id, metadata)
-    except Exception as e:
-        if "dataset_id" in locals():
-            store_family.discard_upload(dataset_id)
-        return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset_id=dataset_id, size_bytes=size, dataset=metadata)
-
-
-@app.get("/api/store-family/datasets/<dataset_id>")
-def store_family_dataset(dataset_id):
-    """Read saved file metadata, optionally returning families for one store."""
-    if not store_family.exists(dataset_id):
-        return jsonify(ok=False, error="Unknown dataset. Upload the CSV again."), 404
-    metadata = store_family.load_metadata(dataset_id) or {}
-    store = request.args.get("store_nbr")
-    if store is not None:
-        try:
-            metadata["store_families"] = store_family.available_families(store_family.raw_path(dataset_id), store)
-        except Exception as e:
-            return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset=metadata)
-
-
-@app.post("/api/store-family/datasets/<dataset_id>/prepare")
-def store_family_prepare(dataset_id):
-    """Prepare a bounded, user-selected subset in the existing pipeline format."""
-    if not store_family.exists(dataset_id):
-        return jsonify(ok=False, error="Unknown dataset. Upload the CSV again."), 404
-    body = request.get_json(silent=True) or {}
-    try:
-        normalized, detected = store_family.prepare(
-            store_family.raw_path(dataset_id), body.get("store_nbr"), body.get("families") or [],
-            body.get("start_date"), body.get("end_date"))
-        data_upload.save_dataset(dataset_id, normalized)
-        data_upload.save_meta(dataset_id, dict(detected=detected, optional={}, warnings=detected["warnings"],
-                                               adapter="store_family", store_nbr=detected["store_nbr"]))
-    except Exception as e:
-        return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset_id=dataset_id, detected=detected)
-
-
-@app.get("/api/generic/datasets/<dataset_id>")
-def generic_dataset(dataset_id):
-    """Return the saved column profile for a generically uploaded CSV."""
-    if not generic.exists(dataset_id):
-        return jsonify(ok=False, error="Unknown dataset. Upload the CSV again."), 404
-    profile = generic.load_metadata(dataset_id) or {}
-    return jsonify(ok=True, profile=profile)
-
-
-@app.post("/api/generic/datasets/<dataset_id>/prepare")
-def generic_prepare(dataset_id):
-    """Apply a user-confirmed column mapping and normalize the dataset."""
-    if not generic.exists(dataset_id):
-        return jsonify(ok=False, error="Unknown dataset. Upload the CSV again."), 404
-    body = request.get_json(silent=True) or {}
-    try:
-        normalized, detected = generic.prepare(
-            generic.raw_path(dataset_id), body.get("mapping") or {},
-            store=body.get("store"), products=body.get("products") or None,
-            start_date=body.get("start_date"), end_date=body.get("end_date"),
-            wide_missing=body.get("wide_missing") or "zero")
-        data_upload.save_dataset(dataset_id, normalized)
-        data_upload.save_meta(dataset_id, dict(detected=detected, optional=detected.get("optional", {}),
-                                               warnings=detected["warnings"], adapter="generic"))
-    except Exception as e:
-        return jsonify(ok=False, error=str(e)), 400
-    return jsonify(ok=True, dataset_id=dataset_id, detected=detected)
-
+# ----------------------------------------------------------------- training --
 
 @app.post("/api/train")
 def train_endpoint():
-    """Start a training run for either the synthetic demo or an uploaded dataset."""
+    """Start a training run on the built-in synthetic dataset (including added products)."""
     body = request.get_json(silent=True) or {}
-    src = str(body.get("source", "synthetic")).lower()
-    if src == "uploaded":
-        dataset_id = body.get("dataset_id")
-        if not data_upload.exists(dataset_id):
-            return jsonify(ok=False, error="Unknown or expired dataset. Please upload the CSV again."), 404
-        meta = data_upload.load_meta(dataset_id) or {}
-        if meta.get("adapter") == "favorita":
-            inventory_input = body.get("inventory") or {}
-            missing_cost = []
-            for product in (meta.get("detected") or {}).get("products", []):
-                raw_cost = (inventory_input.get(str(product.get("id"))) or {}).get("unit_cost")
-                try:
-                    valid_cost = float(raw_cost) > 0
-                except (TypeError, ValueError):
-                    valid_cost = False
-                if not valid_cost:
-                    missing_cost.append(product.get("id"))
-            if missing_cost:
-                return jsonify(ok=False, error="Enter a positive unit cost for each selected Favorita item before forecasting: "
-                                               + ", ".join(missing_cost)), 400
-            dataset_source = "favorita"
-        elif meta.get("adapter") == "store_family":
-            dataset_source = "store_family"
-        elif meta.get("adapter") == "generic":
-            dataset_source = "generic"
-        else:
-            dataset_source = "uploaded"
-        products = data_upload.build_products(meta.get("detected", {}), body.get("inventory") or {})
-        if not products:
-            return jsonify(ok=False, error="No SKUs found for this dataset."), 400
-        service_level = float(body.get("service_level", SERVICE_LEVEL))
-        policy = dict(service_level=service_level, z=service_z(service_level))
-        _start_training(source=data_upload.dataset_path(dataset_id), products=products,
-                        data_source=dataset_source, policy=policy,
-                        min_train=UPLOAD_MIN_TRAIN_DAYS, n_folds=None)
-        return jsonify(ok=True, source="uploaded", skus=len(products))
+    source = str(body.get("source", "synthetic")).lower()
+    if source not in ("synthetic", "demo"):
+        return jsonify(ok=False, error="This demo trains from its synthetic supermarket dataset. "
+                                       "Add products from the store overview to extend the catalog."), 400
     opts = dict(source=None, products=None, data_source="synthetic", policy=None)
     if body.get("seed") is not None:
         opts["seed"] = int(body["seed"])
     _start_training(**opts)
-    return jsonify(ok=True, source="synthetic")
+    return jsonify(ok=True, source="synthetic", products=len(catalog.all_products()))
 
 
 @app.post("/api/retrain")
@@ -441,6 +257,8 @@ def retrain():
     _start_training(**last)
     return jsonify(ok=True)
 
+
+# ------------------------------------------------------------------ runs ----
 
 @app.get("/api/runs")
 def runs():

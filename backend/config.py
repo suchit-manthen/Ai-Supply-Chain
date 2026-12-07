@@ -9,13 +9,6 @@ from statistics import NormalDist
 # --- Persistence ------------------------------------------------------------
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 DB_PATH = os.path.join(DATA_DIR, "stocksense.db")
-UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
-
-# --- Uploaded datasets ------------------------------------------------------
-UPLOAD_MIN_TRAIN_DAYS = 90   # minimum history per SKU required for walk-forward on uploaded data
-MAX_SKUS = 25                # safety cap so an accidentally huge CSV cannot freeze the demo
-MAX_UPLOAD_ROWS = 200000     # safety cap on uploaded file size (rows)
-MAX_FORECAST_ROWS = 200000   # maximum normalized records passed into model training
 
 # --- Forecast setup ---------------------------------------------------------
 HORIZON = 28          # days to forecast

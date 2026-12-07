@@ -1,289 +1,360 @@
-import { useEffect, useState } from 'react'
-import { ResponsiveContainer, ComposedChart, LineChart, BarChart, Bar, Line, Area, XAxis, YAxis, Tooltip, CartesianGrid, Legend, Cell, ReferenceLine } from 'recharts'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, LineChart,
+  ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts'
 import { fmt, short } from './ui.jsx'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const Card = ({ t, s, children }) => <section className="card"><h3>{t}</h3>{s && <p className="sub">{s}</p>}{children}</section>
-const Chart = ({ children, h = 250 }) => <ResponsiveContainer width="100%" height={h}>{children}</ResponsiveContainer>
-const sign = n => (n > 0 ? '+' : '') + n
+const sign = value => `${value > 0 ? '+' : ''}${value}`
+const Card = ({ title, note, children, className = '' }) => <section className={`card ${className}`}><h3>{title}</h3>{note && <p className="sub">{note}</p>}{children}</section>
+const Chart = ({ children, height = 250 }) => <ResponsiveContainer width="100%" height={height}>{children}</ResponsiveContainer>
 
-function Overview({ d }) {
-  const lb = d.leaderboard
-  const baselineMape = lb.length ? lb[0].avg_naive : 0
-  const selectedAvg = d.skus.length ? d.skus.reduce((a, s) => a + s.comparison.find(c => c.selected).mape, 0) / d.skus.length : 0
-  const baselineAvg = d.skus.length ? d.skus.reduce((a, s) => a + s.comparison.find(c => c.baseline).mape, 0) / d.skus.length : 0
-  return (
-    <>
-      <div className="grid2">
-        <Card t="Does model selection beat the simple forecast?" s="Average per-SKU walk-forward MAPE; negative difference means the selected models reduce error. Also review MAE/RMSE for unit-level impact.">
-          <div className="stat"><div><b>{selectedAvg.toFixed(2)}%</b><span>selected models</span></div><div><b>{baselineAvg.toFixed(2)}%</b><span>same-day-last-week baseline</span></div><div><b>{(selectedAvg - baselineAvg > 0 ? '+' : '') + (selectedAvg - baselineAvg).toFixed(2)}</b><span>MAPE point difference</span></div></div>
-        </Card>
-        <Card t="Mean validation error by algorithm (MAPE and RMSE, lower is better)" s={`Walk-forward across ${d.selection.n_folds} rolling-origin folds, averaged over all ${d.dataset.skus} SKUs. Grey bar = naive "same day last week" baseline. MAPE is percentage error; RMSE is typical error in units/day and is more stable for low-volume products.`}>
-          <Chart><BarChart data={lb.map(r => ({ name: r.name, model: r.avg_mape, baseline: r.avg_naive }))} margin={{ left: -10 }}>
-            <CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="name" fontSize={12} /><YAxis unit="%" fontSize={12} /><Tooltip /><Legend />
-            <Bar dataKey="baseline" fill="#c9d1c6" name="Naive baseline" /><Bar dataKey="model" name="ML model">{lb.map(r => <Cell key={r.name} fill={r.color} />)}</Bar>
-          </BarChart></Chart>
-        </Card>
-        <Card t="Dataset" s={`${fmt(d.dataset.rows)} daily records · ${d.dataset.skus} products${d.dataset.categories?.length ? ` · ${d.dataset.categories.length} categories` : ''} · ${d.dataset.start} to ${d.dataset.end}`}>
-          <Chart h={200}><BarChart data={d.dataset.monthly} margin={{ left: -10 }}><CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="month" fontSize={11} minTickGap={25} /><YAxis fontSize={11} /><Tooltip /><Bar dataKey="units" fill="#2c7a4b" name="Units sold" /></BarChart></Chart>
-          <p className="sub" style={{ marginTop: 8 }}>Inputs: {d.dataset.features.join(', ')}. Only optional drivers that are present and vary are used; missing or constant columns (e.g. an unavailable price or temperature) are dropped rather than fed as zeros.</p>
-          {d.dataset.categories?.length > 0 && <p className="sub"><b>By category:</b> {d.dataset.categories.map(c => `${c.category} (${fmt(c.units)})`).join(' · ')}</p>}
-          <p className="sub">{d.data_source === 'synthetic' ? 'Synthetic demo data models weekly cycles, annual seasons, holidays, promotions with price elasticity, weather and 5% yearly growth; it is not real store data.' : d.data_source === 'favorita' ? 'Favorita subset. onpromotion is used as a binary promotion signal. Unit price, weather and stock are not in train.csv; neutral placeholders are used for unavailable model inputs.' : 'Uploaded historical data. The next 28 days assume 0% discount, last observed price and temperature, and calendar-derived holiday lift; no future promotion/weather schedule is provided.'}</p>
-        </Card>
-      </div>
+function Kpi({ label, value, note, tone = '' }) {
+  return <article className={`an-kpi ${tone}`}><span>{label}</span><b>{value}</b>{note && <small>{note}</small>}</article>
+}
 
-      <Card t="Selected model per SKU" s={`Each SKU is evaluated against all four algorithms; the one with the lowest mean validation ${d.selection.metric.toUpperCase()} wins and is refit on all history. A negative improvement means the selected model reduced error versus the simple baseline; positive means the baseline did better. Legacy = old assignment (reference only).`}>
-        <div className="scroll"><table className="tbl">
-          <thead><tr><th>SKU</th><th>Category</th><th>Selected model</th><th>Legacy</th><th className="num">Val {d.selection.metric.toUpperCase()}</th><th className="num">MAE</th><th className="num">RMSE</th><th className="num">Naive</th><th className="num">Improvement</th></tr></thead>
-          <tbody>{d.skus.map(s => (
-            <tr key={s.id}>
-              <td><b>{s.name}</b></td><td>{s.category}</td>
-              <td><span className="chip" style={{ background: s.selected_color }}>{s.selected_model}</span></td>
-              <td><small style={{ color: '#5f6f66' }}>{s.legacy_model}{s.legacy_model !== s.selected_model ? '' : ' ✓'}</small></td>
-              <td className="num">{s.selection_score}</td>
-              <td className="num">{s.comparison.find(c => c.selected)?.mae}</td><td className="num">{s.comparison.find(c => c.selected)?.rmse}</td>
-              <td className="num">{s.baseline_score}</td>
-              <td className="num" style={{ color: s.improvement > 0 ? '#2c7a4b' : '#d43f2b' }}>{sign(s.improvement)}</td>
-            </tr>))}
-          </tbody></table></div>
+function MethodStrip({ method, folds, horizon }) {
+  return <Card title="Method" note={method?.text || 'Each product is evaluated with the same rolling-origin windows.'}>
+    <div className="an-method-bar">
+      <div><b>4</b><span>candidate models</span></div>
+      <div><b>{folds}</b><span>walk-forward folds</span></div>
+      <div><b>{horizon}</b><span>day test window</span></div>
+      <div><b>MAPE</b><span>selection metric</span></div>
+    </div>
+  </Card>
+}
+
+function Leaderboard({ d }) {
+  const rows = d.leaderboard || []
+  return <Card title="Model leaderboard" note={`Average validation error across all ${d.dataset.skus} products. Lower MAPE is better; "wins" counts the products where the model was selected.`}>
+    <Chart height={230}>
+      <BarChart data={rows.map(row => ({ name: row.name, model: row.avg_mape, baseline: row.avg_naive }))} margin={{ left: -12 }}>
+        <CartesianGrid vertical={false} stroke="#e5e7eb" />
+        <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} />
+        <YAxis unit="%" tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} />
+        <Tooltip formatter={value => `${value}%`} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 12 }} />
+        <ReferenceLine y={rows[0]?.avg_naive} stroke="#b7c4b5" strokeDasharray="4 4" />
+        <Bar dataKey="baseline" name="Naive baseline" fill="#cdd8c9" radius={[4, 4, 0, 0]} />
+        <Bar dataKey="model" name="Validation MAPE" radius={[4, 4, 0, 0]}>
+          {rows.map(row => <Cell key={row.name} fill={row.color} />)}
+        </Bar>
+      </BarChart>
+    </Chart>
+    <div className="an-rank-list">
+      {rows.map(row => <div className="an-rank" key={row.name}>
+        <div className="an-rank-top"><span className="chip" style={{ background: row.color }}>{row.name}</span><b>{row.avg_mape}%</b></div>
+        <p>{row.aspect}</p>
+        <div className="an-rank-meta"><span>{row.wins} product win{row.wins === 1 ? '' : 's'}</span><span>RMSE {row.avg_rmse}</span><span>Naive {row.avg_naive}%</span></div>
+      </div>)}
+    </div>
+  </Card>
+}
+
+function ProductTable({ d, onFocus }) {
+  return <Card title="Selected model per product" note="Select a product to inspect its validation and forecast.">
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>Product</th><th>Category</th><th>Selected model</th><th className="num">MAPE</th><th className="num">Naive</th><th className="num">Improvement</th><th className="num">Accuracy</th><th className="num">RMSE</th></tr></thead>
+      <tbody>{d.skus.map(sku => (
+        <tr key={sku.id} className="row" onClick={() => onFocus(sku.id)}>
+          <td><b>{sku.name}</b></td>
+          <td>{sku.category}</td>
+          <td><span className="chip" style={{ background: sku.selected_color }}>{sku.selected_model}</span></td>
+          <td className="num">{sku.selection_score}</td>
+          <td className="num">{sku.baseline_score}</td>
+          <td className="num" style={{ color: sku.improvement > 0 ? '#067647' : '#b42318' }}>{sign(sku.improvement)}</td>
+          <td className="num">{Math.max(0, 100 - sku.selection_score).toFixed(1)}%</td>
+          <td className="num">{sku.comparison.find(row => row.selected)?.rmse}</td>
+        </tr>))}
+      </tbody>
+    </table></div>
+  </Card>
+}
+
+function Overview({ d, onFocus }) {
+  const skus = d.skus || []
+  const summary = d.summary || {}
+  const avg = key => skus.length ? Number((skus.reduce((sum, row) => sum + (row[key] || 0), 0) / skus.length).toFixed(2)) : 0
+  const selectedAvg = summary.selected_avg_mape ?? avg('selection_score')
+  const naiveAvg = summary.naive_avg_mape ?? avg('baseline_score')
+  const improvement = summary.improvement ?? Number((naiveAvg - selectedAvg).toFixed(2))
+  const improvementPct = summary.improvement_pct ?? (naiveAvg ? Number(((naiveAvg - selectedAvg) / naiveAvg * 100).toFixed(1)) : 0)
+  const bestModel = summary.best_model || (d.leaderboard?.[0]?.name ?? '—')
+  const bestWins = summary.best_model_wins ?? d.leaderboard?.[0]?.wins ?? 0
+
+  return <>
+    <div className="an-kpis">
+      <Kpi label="Selected models · avg MAPE" value={`${selectedAvg}%`} note="Lower is better" tone="good" />
+      <Kpi label="Naive baseline · avg MAPE" value={`${naiveAvg}%`} note="Same day last week" />
+      <Kpi label="Improvement over baseline" value={`${sign(improvement)} pts`} note={`${improvementPct}% lower error`} tone={improvement > 0 ? 'good' : 'bad'} />
+      <Kpi label="Most selected model" value={bestModel} note={`${bestWins} of ${d.dataset.skus} products`} />
+      <Kpi label="Validation setup" value={`${d.selection.n_folds} folds`} note={`${d.horizon}-day test window`} />
+    </div>
+
+    <MethodStrip method={d.method} folds={d.selection.n_folds} horizon={d.horizon} />
+    <div className="an-grid2"><Leaderboard d={d} />
+      <Card title="Metrics" note="Definitions used on this page.">
+        <div className="an-notes">
+          <div><b>MAPE</b><p>Average percentage error. Useful for comparing products of different sizes, but unstable when demand is near zero — the pipeline then ranks on RMSE instead.</p></div>
+          <div><b>RMSE</b><p>Typical error in units per day, sensitive to large misses. Lower means fewer expensive surprises.</p></div>
+          <div><b>Naive baseline</b><p>“Sell the same as this weekday last week.” A useful model must beat this simple rule, otherwise the added complexity is not justified.</p></div>
+          <div><b>Walk-forward</b><p>Training only uses data available before each test window, so the score reflects genuine future prediction rather than fitting the past.</p></div>
+        </div>
       </Card>
+    </div>
 
-      <Card t="Algorithm leaderboard" s="Average across all SKUs. Wins = number of SKUs where the algorithm was selected.">
-        <div className="scroll"><table className="tbl">
-          <thead><tr><th>Algorithm</th><th>Strengths</th><th className="num">Avg validation MAPE</th><th className="num">Naive baseline</th><th className="num">Avg RMSE</th><th className="num">Wins</th></tr></thead>
-          <tbody>{lb.map(r => (
-            <tr key={r.name}>
-              <td><span className="chip" style={{ background: r.color }}>{r.name}</span></td>
-              <td>{r.aspect}</td>
-              <td className="num">{r.avg_mape}%</td><td className="num">{r.avg_naive}%</td>
-              <td className="num">{r.avg_rmse}</td><td className="num"><b>{r.wins}</b></td>
-            </tr>))}
-          </tbody></table></div>
-        <p className="sub" style={{ marginTop: 10 }}>Naive baseline across all SKUs: {baselineMape}% MAPE. Model selection uses the validation metric only and is not based on assumptions about which algorithm suits which demand pattern.</p>
+    <ProductTable d={d} onFocus={onFocus} />
+
+    <div className="an-grid2">
+      <Card title="Dataset used for training" note={`${fmt(d.dataset.rows)} daily records · ${d.dataset.skus} products · ${d.dataset.start} to ${d.dataset.end} (${fmt(d.dataset.date_span_days)} days).`}>
+        <Chart height={200}><BarChart data={d.dataset.monthly} margin={{ left: -12 }}><CartesianGrid vertical={false} stroke="#e5e7eb" /><XAxis dataKey="month" tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} minTickGap={24} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><Tooltip formatter={value => [`${fmt(value)} units`, 'Units sold']} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Bar dataKey="units" fill="#175cd3" radius={[3, 3, 0, 0]} /></BarChart></Chart>
+        <p className="sub" style={{ marginTop: 10 }}>Model inputs: {d.dataset.features.join(', ')}. Only drivers that are present and vary are used; missing or constant columns are dropped rather than fed as zeros.</p>
       </Card>
+      <Card title="Products by category" note="Share of historical units sold in the synthetic store.">
+        <div className="an-category-list">
+          {(d.dataset.categories || []).map(category => <div key={category.category} className="an-category">
+            <span>{category.category}</span>
+            <div className="an-category-bar"><i style={{ width: `${Math.max(4, category.units / Math.max(...d.dataset.categories.map(row => row.units)) * 100)}%` }} /></div>
+            <b>{fmt(category.units)}</b>
+          </div>)}
+        </div>
+      </Card>
+    </div>
+  </>
+}
 
-      <Card t="Sample of the training data"><div className="scroll"><table className="tbl"><thead><tr>{Object.keys(d.dataset.sample[0]).map(k => <th key={k}>{k}</th>)}</tr></thead>
-        <tbody>{d.dataset.sample.map((r, i) => <tr key={i}>{Object.values(r).map((v, j) => <td key={j}>{v}</td>)}</tr>)}</tbody></table></div></Card>
-    </>
-  )
+function ComparisonTable({ sku }) {
+  const baseline = sku.comparison.find(row => row.baseline)
+  return <div className="scroll"><table className="tbl">
+    <thead><tr><th>Model</th><th className="num">MAPE</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">R²</th><th className="num">Δ vs naive</th></tr></thead>
+    <tbody>{sku.comparison.map(row => {
+      const delta = row.baseline ? null : Math.round((row.mape - (baseline?.mape || 0)) * 100) / 100
+      return <tr key={row.model} style={row.selected ? { background: '#f5f8ff' } : undefined}>
+        <td><span className="chip" style={{ background: row.color }}>{row.model}</span>{row.selected && <b> · selected</b>}</td>
+        <td className="num">{row.mape}%</td><td className="num">{row.rmse}</td><td className="num">{row.mae}</td><td className="num">{row.r2}</td>
+        <td className="num" style={{ color: delta == null ? undefined : delta < 0 ? '#067647' : '#b42318' }}>{delta == null ? '—' : sign(delta)}</td>
+      </tr>
+    })}</tbody>
+  </table></div>
 }
 
 function Importance({ data, color }) {
-  return <Chart h={280}><BarChart data={data} layout="vertical" margin={{ left: 40 }}><CartesianGrid horizontal={false} stroke="#e6ebe3" /><XAxis type="number" unit="%" fontSize={12} /><YAxis type="category" dataKey="feature" fontSize={12} width={90} /><Tooltip /><Bar dataKey="value" fill={color} name="Importance" /></BarChart></Chart>
+  return <Chart height={260}><BarChart data={data} layout="vertical" margin={{ left: 44 }}><CartesianGrid horizontal={false} stroke="#e5e7eb" /><XAxis type="number" unit="%" tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} /><YAxis type="category" dataKey="feature" tick={{ fontSize: 11, fill: '#6b7280' }} axisLine={false} tickLine={false} width={92} /><Tooltip formatter={value => `${value}%`} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Bar dataKey="value" fill={color} radius={[0, 4, 4, 0]} /></BarChart></Chart>
 }
 
-function ComparisonTable({ s }) {
-  const base = s.comparison.find(c => c.baseline)
-  return (
-    <div className="scroll"><table className="tbl">
-      <thead><tr><th>Model</th><th className="num">MAPE</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">R²</th><th className="num">Δ vs naive MAPE</th></tr></thead>
-      <tbody>{s.comparison.map(c => {
-        const delta = c.baseline ? null : Math.round((c.mape - base.mape) * 100) / 100
-        return (
-          <tr key={c.model} style={c.selected ? { background: '#eef3ea' } : null}>
-            <td><span className="chip" style={{ background: c.color }}>{c.model}</span>{c.selected && <b> ← selected</b>}</td>
-            <td className="num">{c.mape}%</td><td className="num">{c.rmse}</td><td className="num">{c.mae}</td><td className="num">{c.r2}</td>
-            <td className="num" style={{ color: delta === null ? undefined : delta < 0 ? '#2c7a4b' : '#d43f2b' }}>{delta === null ? '—' : sign(delta)}</td>
-          </tr>)
-      })}
-      </tbody></table></div>
-  )
-}
-
-function ModelDiagnostics({ name, x, color, residuals }) {
-  if (name === 'ARIMA') return <>
-    <Card t="Model specification" s="SARIMAX with discount as an external input.">
-      <div className="kv"><span>Order (p,d,q)</span><b>{x.order}</b><span>Seasonal (P,D,Q)[s]</span><b>{x.seasonal_order}</b><span>AIC</span><b>{x.aic}</b><span>BIC</span><b>{x.bic}</b><span>Residual std</span><b>{x.resid_std}</b>
-        {Object.entries(x.params).map(([k, v]) => [<span key={k}>{k}</span>, <b key={k + 'v'}>{v}</b>])}</div>
+function Diagnostics({ name, extras: x, color, residuals }) {
+  if (name === 'ARIMA') return <div className="an-grid2">
+    <Card title="Model specification" note="SARIMAX with planned discounts as an external input.">
+      <div className="kv"><span>Order (p,d,q)</span><b>{x.order}</b><span>Seasonal (P,D,Q)[s]</span><b>{x.seasonal_order}</b><span>AIC</span><b>{x.aic}</b><span>BIC</span><b>{x.bic}</b><span>Residual std</span><b>{x.resid_std}</b></div>
     </Card>
-    <Card t="Autocorrelation (ACF)" s="Differenced sales vs residuals. Residual bars near zero mean the model captured the pattern; the spike at lag 7 in raw data is the weekly cycle.">
-      <Chart><BarChart data={x.acf.map((v, i) => ({ lag: i, sales: v, residuals: x.resid_acf[i] }))} margin={{ left: -10 }}><CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="lag" fontSize={12} /><YAxis fontSize={12} /><Tooltip /><Legend /><Bar dataKey="sales" fill="#aab6f0" name="differenced sales" /><Bar dataKey="residuals" fill={color} /><ReferenceLine y={0} stroke="#999" /></BarChart></Chart>
-    </Card></>
+    <Card title="Autocorrelation (ACF)" note="Residual bars near zero mean the model captured the weekly pattern.">
+      <Chart height={240}><BarChart data={x.acf.map((value, index) => ({ lag: index, sales: value, residuals: x.resid_acf[index] }))} margin={{ left: -12 }}><CartesianGrid vertical={false} stroke="#e5e7eb" /><XAxis dataKey="lag" tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Legend /><ReferenceLine y={0} stroke="#98a2b3" /><Bar dataKey="sales" fill="#c7d7fe" name="differenced sales" /><Bar dataKey="residuals" fill={color} name="residuals" /></BarChart></Chart>
+    </Card>
+  </div>
   if (name === 'Prophet') return <>
-    <Card t="Trend component" s={`${x.changepoints} potential changepoints, ${x.mode} seasonality.`}>
-      <Chart><LineChart data={x.trend} margin={{ left: -10 }}><CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="date" tickFormatter={short} fontSize={12} minTickGap={30} /><YAxis fontSize={12} domain={['auto', 'auto']} /><Tooltip /><Line dataKey="v" stroke={color} strokeWidth={2.5} dot={false} name="trend (units/day)" /></LineChart></Chart>
+    <Card title="Trend component" note={`${x.changepoints} changepoints · ${x.mode} seasonality.`}>
+      <Chart height={240}><LineChart data={x.trend} margin={{ left: -12 }}><CartesianGrid vertical={false} stroke="#e5e7eb" /><XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} minTickGap={30} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} domain={['auto', 'auto']} /><Tooltip labelFormatter={short} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Line dataKey="v" stroke={color} strokeWidth={2.5} dot={false} name="trend (units/day)" /></LineChart></Chart>
     </Card>
-    <Card t="Seasonal effects (% of trend)" s={`Weekly (left) and yearly (right). Holidays add up to ±${x.holiday_effect}%.`}>
-      <div className="grid2" style={{ gap: 8 }}>
-        <Chart h={220}><BarChart data={x.weekly.map((v, i) => ({ n: DAYS[i], v }))}><XAxis dataKey="n" fontSize={11} /><YAxis fontSize={11} /><Tooltip /><Bar dataKey="v" fill={color} name="%" /></BarChart></Chart>
-        <Chart h={220}><BarChart data={x.yearly.map((v, i) => ({ n: MONTHS[i], v }))}><XAxis dataKey="n" fontSize={10} interval={1} /><YAxis fontSize={11} /><Tooltip /><Bar dataKey="v" fill="#f4a261" name="%" /></BarChart></Chart>
-      </div>
-    </Card></>
-  return <>
-    <Card t="Feature importance" s="Which inputs drive the prediction."><Importance data={x.importance} color={color} /></Card>
-    <Card t="Hyperparameters & residuals" s={name === 'Random Forest' ? `Average disagreement between trees: ±${x.tree_spread} units/day.` : 'Boosted trees fitted sequentially, each correcting the previous errors.'}>
-      <div className="kv">{Object.entries(x.params).map(([k, v]) => [<span key={k}>{k}</span>, <b key={k + 'v'}>{v}</b>])}</div>
-      <Chart h={170}><BarChart data={residuals.map((v, i) => ({ i, v }))} margin={{ left: -10 }}><XAxis dataKey="i" hide /><YAxis fontSize={11} /><Tooltip /><ReferenceLine y={0} stroke="#999" /><Bar dataKey="v" fill={color} name="actual − predicted" /></BarChart></Chart>
-    </Card></>
+    <div className="an-grid2">
+      <Card title="Weekly seasonality" note="% effect on demand by weekday.">
+        <Chart height={210}><BarChart data={x.weekly.map((value, index) => ({ day: DAYS[index], value }))}><XAxis dataKey="day" tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><Tooltip formatter={value => `${value}%`} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Bar dataKey="value" fill={color} radius={[3, 3, 0, 0]} /></BarChart></Chart>
+      </Card>
+      <Card title="Yearly seasonality" note={`Holiday windows add up to ±${x.holiday_effect}%.`}>
+        <Chart height={210}><BarChart data={x.yearly.map((value, index) => ({ month: MONTHS[index], value }))}><XAxis dataKey="month" tick={{ fontSize: 9, fill: '#6b7280' }} axisLine={false} tickLine={false} interval={1} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><Tooltip formatter={value => `${value}%`} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Bar dataKey="value" fill="#dc6803" radius={[3, 3, 0, 0]} /></BarChart></Chart>
+      </Card>
+    </div>
+  </>
+  return <div className="an-grid2">
+    <Card title="Feature importance" note="Which inputs drive this product's prediction."><Importance data={x.importance} color={color} /></Card>
+    <Card title="Hyperparameters & residuals" note={name === 'Random Forest' ? `Average disagreement between trees: ±${x.tree_spread} units/day.` : 'Boosted trees fitted sequentially, each correcting the previous errors.'}>
+      <div className="kv">{Object.entries(x.params).map(([key, value]) => <span key={key} className="an-kv"><span>{key}</span><b>{value}</b></span>)}</div>
+      <Chart height={170}><BarChart data={residuals.map((value, index) => ({ index, value }))} margin={{ left: -12 }}><XAxis dataKey="index" hide /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><ReferenceLine y={0} stroke="#98a2b3" /><Bar dataKey="value" fill={color} name="actual − predicted" /></BarChart></Chart>
+    </Card>
+  </div>
 }
 
-function SkuView({ s, d }) {
-  const r = s.result, met = r.metrics, x = r.extras, color = s.selected_color, u = r.uncertainty
-  const line = [...r.history.slice(-45).map(h => ({ date: h.date, actual: h.actual })),
-    ...r.forecast.map(f => ({ date: f.date, pred: f.pred, band: [f.lo, f.hi] }))]
-  const bt = r.backtest
-  const beatsBaseline = s.improvement > 0
-  const coverage = r.interval_coverage
-  return (
-    <>
-      <Card t={`${s.name} — selected model: ${s.selected_model}`}
-        s={`Chosen by lowest mean validation ${s.metric_used.toUpperCase()} over ${d.selection.n_folds} rolling-origin folds. Legacy assignment was ${s.legacy_model} (reference only).`}>
-        <div className="why"><b>{s.selected_model} selected:</b> {s.reason}{beatsBaseline
-          ? ` It beats the naive baseline by ${s.improvement} ${s.metric_used.toUpperCase()} points.`
-          : ` It does not beat the naive baseline on ${s.metric_used.toUpperCase()} — treat this forecast with caution.`}</div>
-        <div className="stat">
-          <div><b>{met.mape}%</b><span>28-day holdout MAPE (baseline {met.naive_mape}%)</span></div><div><b>{met.mae}</b><span>MAE (units/day)</span></div>
-          <div><b>{met.rmse}</b><span>RMSE</span></div><div><b>{met.r2}</b><span>R²</span></div><div><b>{met.accuracy}%</b><span>accuracy</span></div>
-        </div>
-        <h3 style={{ marginTop: 14, marginBottom: 4 }}>All four models vs the naive baseline</h3>
-        <ComparisonTable s={s} />
+function SkuDetail({ sku, d, onBack }) {
+  const result = sku.result
+  const metrics = result.metrics
+  const extras = result.extras
+  const uncertainty = result.uncertainty
+  const color = sku.selected_color
+  const line = [
+    ...result.history.slice(-45).map(row => ({ date: row.date, actual: row.actual })),
+    ...result.forecast.map(row => ({ date: row.date, pred: row.pred, band: [row.lo, row.hi] })),
+  ]
+  const backtest = result.backtest
+  const coverage = result.interval_coverage
+  const beatsBaseline = sku.improvement > 0
+
+  return <>
+    <div className="an-detail-head">
+      <button type="button" className="ow-btn ow-btn-ghost" onClick={onBack}>← All products</button>
+      <div><h2>{sku.name}</h2><p>{sku.category} · selected model <b>{sku.selected_model}</b></p></div>
+      <span className="chip" style={{ background: color }}>{sku.selected_model}</span>
+    </div>
+
+    <Card title="Model selection" note="The lowest validation error wins for each product.">
+      <div className="why"><b>{sku.selected_model}:</b> {sku.reason}{beatsBaseline
+        ? ` It lowers validation error by ${sku.improvement} ${sku.metric_used.toUpperCase()} points versus the naive baseline.`
+        : ` It does not beat the naive baseline on ${sku.metric_used.toUpperCase()}; treat this product's forecast with caution.`}</div>
+      <div className="an-metric-row">
+        <div><b>{metrics.mape}%</b><span>MAPE</span></div>
+        <div><b>{metrics.mae}</b><span>MAE (units/day)</span></div>
+        <div><b>{metrics.rmse}</b><span>RMSE</span></div>
+        <div><b>{metrics.r2}</b><span>R²</span></div>
+        <div><b>{metrics.accuracy}%</b><span>Accuracy</span></div>
+        <div><b>{coverage ? `${coverage.pct}%` : '—'}</b><span>Interval coverage</span></div>
+      </div>
+    </Card>
+
+    <div className="an-grid2">
+      <Card title="All models vs the naive baseline" note={`Walk-forward mean ${sku.metric_used.toUpperCase()} over ${d.selection.n_folds} rolling folds. The selected row is highlighted.`}>
+        <ComparisonTable sku={sku} />
       </Card>
+      <Card title="Validation folds" note="Each fold trains on the past and tests on the next 28 days. Every model and the baseline use identical windows.">
+        <div className="scroll"><table className="tbl">
+          <thead><tr><th>Model</th>{sku.folds[sku.selected_model].map(fold => <th key={fold.fold} className="num">Fold {fold.fold}</th>)}</tr></thead>
+          <tbody>{sku.comparison.filter(row => !row.baseline).map(row => <tr key={row.model} style={row.selected ? { background: '#f5f8ff' } : undefined}>
+            <td><span className="chip" style={{ background: row.color }}>{row.model}</span></td>
+            {sku.folds[row.model].map(fold => <td key={fold.fold} className="num">{fold.mape}%</td>)}
+          </tr>)}
+            <tr><td><small>test window</small></td>{sku.folds[sku.selected_model].map(fold => <td key={fold.fold} className="num"><small>{short(fold.test_start)} → {short(fold.test_end)}</small></td>)}</tr>
+          </tbody>
+        </table></div>
+      </Card>
+    </div>
 
-      <div className="grid2">
-        <Card t="Walk-forward validation error by model" s={`Mean ${s.metric_used.toUpperCase()} across ${s.folds[s.selected_model].length} rolling-origin folds per model. Lower is better.`}>
-          <Chart><BarChart data={s.comparison.map(c => ({ name: c.model, value: c.mape, selected: c.selected }))} margin={{ left: -10 }}>
-            <CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="name" fontSize={11} interval={0} angle={-15} textAnchor="end" height={50} /><YAxis unit="%" fontSize={12} /><Tooltip /><Bar dataKey="value" name="MAPE %">{s.comparison.map(c => <Cell key={c.model} fill={c.color} />)}</Bar>
-          </BarChart></Chart>
-        </Card>
-        <Card t="Validation folds" s="Each fold trains on the past and tests on the next 28 days. Model and naive baseline use identical windows.">
-          <div className="scroll"><table className="tbl">
-            <thead><tr><th>Model</th>{s.folds[s.selected_model].map(f => <th key={f.fold} className="num">Fold {f.fold}</th>)}</tr></thead>
-            <tbody>{s.comparison.filter(c => !c.baseline).map(c => (
-              <tr key={c.model} style={c.selected ? { background: '#eef3ea' } : null}><td><span className="chip" style={{ background: c.color }}>{c.model}</span></td>
-                {s.folds[c.model].map(f => <td key={f.fold} className="num">{f.mape}%</td>)}
-              </tr>))}
-              <tr><td><small>test windows</small></td>{s.folds[s.selected_model].map(f => <td key={f.fold} className="num"><small>{short(f.test_start)}→{short(f.test_end)}</small></td>)}</tr>
-            </tbody></table></div>
-        </Card>
-      </div>
+    <div className="an-grid2">
+      <Card title="Backtest: predicted vs actual" note={`The selected model was trained without the last ${backtest.length} days, then asked to predict them.`}>
+        <Chart height={260}><LineChart data={backtest} margin={{ left: -12 }}><CartesianGrid vertical={false} stroke="#e5e7eb" /><XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} minTickGap={24} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} domain={['auto', 'auto']} /><Tooltip labelFormatter={short} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Legend /><Line dataKey="actual" name="Actual" stroke="#101828" strokeWidth={2} dot={false} /><Line dataKey="pred" name="Predicted" stroke={color} strokeWidth={2.4} dot={false} strokeDasharray="5 3" /></LineChart></Chart>
+      </Card>
+      <Card title="28-day forecast with confidence range" note={`Refit on all history. The band is the ${Math.round(uncertainty.level * 100)}% prediction interval estimated from backtest errors.`}>
+        <Chart height={260}><ComposedChart data={line} margin={{ left: -12 }}><CartesianGrid vertical={false} stroke="#e5e7eb" /><XAxis dataKey="date" tickFormatter={short} tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} minTickGap={24} /><YAxis tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} domain={['auto', 'auto']} /><Tooltip labelFormatter={short} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Legend /><Area dataKey="band" name="Range" stroke="none" fill={color} fillOpacity={0.16} /><Line dataKey="actual" name="Actual" stroke="#101828" strokeWidth={2} dot={false} /><Line dataKey="pred" name="Forecast" stroke={color} strokeWidth={2.4} dot={false} /></ComposedChart></Chart>
+        <div className="an-band-stats">
+          <span>Day 1 <b>±{Math.round(uncertainty.z * uncertainty.error_scale[0])}</b></span>
+          <span>Day 7 <b>±{Math.round(uncertainty.z * uncertainty.error_scale[6])}</b></span>
+          <span>Day 14 <b>±{Math.round(uncertainty.z * uncertainty.error_scale[13])}</b></span>
+          <span>Day 28 <b>±{Math.round(uncertainty.z * uncertainty.error_scale[27])}</b></span>
+        </div>
+      </Card>
+    </div>
 
-      <div className="grid2">
-          <Card t="Backtest: predicted vs actual" s={`Selected model (${s.selected_model}) trained without the last ${bt.length} days (${bt[0]?.date} to ${bt[bt.length - 1]?.date}), then asked to predict them. The table above also reports MAE/RMSE in units/day.`}>
-          <Chart><LineChart data={bt} margin={{ left: -10 }}><CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="date" tickFormatter={short} fontSize={12} minTickGap={25} /><YAxis fontSize={12} domain={['auto', 'auto']} /><Tooltip labelFormatter={short} /><Legend />
-            <Line dataKey="actual" stroke="#16261f" strokeWidth={2} dot={false} /><Line dataKey="pred" name="predicted" stroke={color} strokeWidth={2.5} dot={false} strokeDasharray="5 3" /></LineChart></Chart>
-        </Card>
-        <Card t="Forecast reliability and uncertainty" s={`Refit on all history. Shaded band is an ${Math.round(u.level * 100)}% prediction interval estimated from backtest errors; the historical check below measures actual coverage on the latest holdout window.`}>
-          <Chart><ComposedChart data={line} margin={{ left: -10 }}><CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="date" tickFormatter={short} fontSize={12} minTickGap={25} /><YAxis fontSize={12} domain={['auto', 'auto']} /><Tooltip labelFormatter={short} />
-            <Area dataKey="band" stroke="none" fill={color} fillOpacity={.18} name={`${Math.round(u.level * 100)}% range`} /><Line dataKey="actual" stroke="#16261f" strokeWidth={2} dot={false} /><Line dataKey="pred" name="forecast" stroke={color} strokeWidth={2.5} dot={false} /></ComposedChart></Chart>
-          <div className="stat">
-            <div><b>{coverage ? `${coverage.pct}%` : '—'}</b><span>actual coverage of {Math.round(u.level * 100)}% range ({coverage?.covered ?? 0}/{coverage?.total ?? 0} days)</span></div>
-            <div><b>±{Math.round(u.z * u.error_scale[0])}</b><span>day 1 range</span></div>
-            <div><b>±{Math.round(u.z * u.error_scale[6])}</b><span>day 7 range</span></div>
-            <div><b>±{Math.round(u.z * u.error_scale[13])}</b><span>day 14 range</span></div>
-            <div><b>±{Math.round(u.z * u.error_scale[27])}</b><span>day 28 range</span></div>
-          </div>
-          <p className="sub" style={{ marginTop: 4 }}>Validation period: {bt[0]?.date} to {bt[bt.length - 1]?.date} ({bt.length} days). Coverage is the share of those days where actual sales fell inside a range reconstructed from training-only error estimates. It is a diagnostic, not a guarantee of future coverage.</p>
-        </Card>
-      </div>
-
-      <div className="grid2"><ModelDiagnostics name={s.selected_model} x={x} color={color} residuals={r.residuals} /></div>
-    </>
-  )
+    <Diagnostics name={sku.selected_model} extras={extras} color={color} residuals={result.residuals} />
+  </>
 }
 
 function RunsView({ d, run }) {
   const [runs, setRuns] = useState(null)
-  const [mon, setMon] = useState(null)
-  const [err, setErr] = useState(null)
+  const [monitoring, setMonitoring] = useState(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     let alive = true
-    Promise.all([fetch('/api/runs').then(r => r.json()), fetch('/api/monitoring').then(r => r.json())])
-      .then(([r, m]) => { if (alive) { setRuns(r); setMon(m) } })
-      .catch(() => { if (alive) setErr('Could not load run history.') })
+    Promise.all([fetch('/api/runs').then(response => response.json()), fetch('/api/monitoring').then(response => response.json())])
+      .then(([runList, monitor]) => { if (alive) { setRuns(runList); setMonitoring(monitor) } })
+      .catch(() => { if (alive) setError('Could not load run history.') })
     return () => { alive = false }
   }, [])
 
-  if (err) return <Card t="Model runs"><p className="sub">{err}</p></Card>
-  if (!runs || !mon) return <Card t="Model runs"><p className="sub">Loading run history…</p></Card>
-  if (!runs.runs || runs.runs.length === 0) return <Card t="Model runs"><div className="empty">No training runs found yet. Use “Retrain” to create one.</div></Card>
+  if (error) return <Card title="Model runs"><p className="sub">{error}</p></Card>
+  if (!runs || !monitoring) return <Card title="Model runs"><p className="sub">Loading run history…</p></Card>
+  if (!runs.runs || runs.runs.length === 0) return <Card title="Model runs"><div className="empty">No training runs found yet. Use “Retrain models” to create one.</div></Card>
 
-  const list = runs.runs || []
+  const list = runs.runs
   const latest = list[0]
   const chrono = [...list].reverse()
-  const flags = mon.deteriorated || []
-  return (
-    <>
-      <Card t="Current run" s="Training is separated from serving: the pipeline produces and saves a run to SQLite; the API just loads it.">
-        <div className="kv">
-          <span>Run ID</span><b>{run?.run_id || latest?.run_id || '—'}</b>
-          <span>Trained at</span><b>{run?.trained_at ? new Date(run.trained_at).toLocaleString() : '—'}</b>
-          <span>Duration</span><b>{latest?.duration_s != null ? latest.duration_s + 's' : '—'}</b>
-          <span>Dataset</span><b>{fmt(d.dataset.rows)} daily records · {d.dataset.skus} SKUs · {d.dataset.start} → {d.dataset.end}</b>
-          <span>Forecast horizon</span><b>{d.horizon} days</b>
-          <span>Validation</span><b>{d.selection.n_folds} rolling-origin folds</b>
+  const flags = monitoring.deteriorated || []
+
+  return <>
+    <Card title="Current run" note="Training is separated from serving: the pipeline produces and saves a run; the API simply loads the latest one.">
+      <div className="kv">
+        <span>Run ID</span><b>{run?.run_id || latest.run_id}</b>
+        <span>Trained at</span><b>{run?.trained_at ? new Date(run.trained_at).toLocaleString() : new Date(latest.created_at).toLocaleString()}</b>
+        <span>Duration</span><b>{latest.duration_s != null ? `${latest.duration_s}s` : '—'}</b>
+        <span>Dataset</span><b>{fmt(d.dataset.rows)} daily records · {d.dataset.skus} products · {d.dataset.start} → {d.dataset.end}</b>
+        <span>Forecast horizon</span><b>{d.horizon} days</b>
+        <span>Validation</span><b>{d.selection.n_folds} rolling-origin folds</b>
+      </div>
+    </Card>
+
+    <div className="an-grid2">
+      <Card title="Validation vs naive baseline" note="Selected model per product, averaged. Lower MAPE is better.">
+        <div className="an-metric-row">
+          <div><b>{monitoring.overall.avg_mape}%</b><span>mean validation MAPE</span></div>
+          <div><b>{monitoring.overall.avg_naive}%</b><span>naive baseline</span></div>
+          <div><b>{sign(monitoring.overall.improvement)}</b><span>points better than naive</span></div>
         </div>
       </Card>
-
-      <div className="grid2">
-        <Card t="Validation vs naive baseline" s="Averaged over the selected model per SKU. Lower MAPE is better.">
-          {mon.overall ? (
-            <div className="stat">
-              <div><b>{mon.overall.avg_mape}%</b><span>mean validation MAPE</span></div>
-              <div><b>{mon.overall.avg_naive}%</b><span>naive baseline MAPE</span></div>
-              <div><b>{sign(mon.overall.improvement)}</b><span>points better than naive</span></div>
-            </div>
-          ) : <p className="sub">No monitoring data.</p>}
-        </Card>
-        <Card t="Drift check" s={`Compares the latest run with the previous one. Flags a SKU if validation MAPE rises by ≥${Math.round(mon.thresholds.rel * 100)}% or ≥${mon.thresholds.abs_points} points.`}>
-          {mon.has_history ? (
-            flags.length
-              ? <p className="sub" style={{ color: '#a92917' }}><b>{flags.length} SKU(s) deteriorated:</b> {flags.join(', ')}. Review them in the per-SKU tabs.</p>
-              : <p className="sub" style={{ color: '#1d6238' }}>No significant deterioration versus the previous run.</p>
-          ) : <p className="sub">Only one run so far — nothing to compare yet. Retrain later to build history.</p>}
-        </Card>
-      </div>
-
-      <Card t="Per-SKU monitoring" s="Latest validation error, previous run, and the change.">
-        <div className="scroll"><table className="tbl">
-          <thead><tr><th>SKU</th><th>Model</th><th className="num">MAPE</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">Naive</th><th className="num">Previous</th><th className="num">Δ MAPE</th><th>Status</th></tr></thead>
-          <tbody>{mon.skus.map(s => (
-            <tr key={s.sku_id}>
-              <td><b>{s.sku_id}</b></td><td>{s.model}</td>
-              <td className="num">{s.mape}%</td><td className="num">{s.rmse}</td><td className="num">{s.mae}</td>
-              <td className="num">{s.naive_mape}%</td><td className="num">{s.prev_mape != null ? s.prev_mape + '%' : '—'}</td>
-              <td className="num" style={{ color: s.delta_mape == null ? undefined : s.delta_mape > 0 ? '#a92917' : '#1d6238' }}>{s.delta_mape == null ? '—' : sign(s.delta_mape)}</td>
-              <td>{s.deteriorated ? <span className="pill Critical">Deteriorated</span> : s.model_changed ? <span className="pill Reorder">Model changed</span> : <span className="pill Healthy">Stable</span>}</td>
-            </tr>))}
-          </tbody></table></div>
+      <Card title="Drift check" note={`Compares the latest run with the previous one. A product is flagged if MAPE rises by ≥${Math.round(monitoring.thresholds.rel * 100)}% or ≥${monitoring.thresholds.abs_points} points.`}>
+        {monitoring.has_history
+          ? (flags.length ? <p className="sub" style={{ color: '#b42318' }}><b>{flags.length} product(s) deteriorated:</b> {flags.join(', ')}</p>
+            : <p className="sub" style={{ color: '#067647' }}>No significant deterioration versus the previous run.</p>)
+          : <p className="sub">Only one run so far — retrain later to build history.</p>}
       </Card>
+    </div>
 
-      <Card t="Training history" s={`${list.length} saved run(s). Each retrain appends a new run.`}>
-        {chrono.length >= 2 && (
-          <Chart h={220}><LineChart data={chrono.map(r => ({ t: new Date(r.created_at).toLocaleDateString(), mape: r.avg_mape, naive: r.avg_naive }))} margin={{ left: -10 }}>
-            <CartesianGrid vertical={false} stroke="#e6ebe3" /><XAxis dataKey="t" fontSize={11} /><YAxis unit="%" fontSize={11} /><Tooltip /><Legend />
-            <Line dataKey="naive" name="Naive" stroke="#c9d1c6" strokeWidth={2} dot /><Line dataKey="mape" name="Selected models" stroke="#2c7a4b" strokeWidth={2.5} dot />
-          </LineChart></Chart>
-        )}
-        <div className="scroll" style={{ marginTop: 8 }}><table className="tbl">
-          <thead><tr><th>Run ID</th><th>When</th><th className="num">Duration</th><th className="num">Avg MAPE</th><th className="num">Naive</th><th className="num">SKUs</th><th className="num">Horizon</th></tr></thead>
-          <tbody>{list.map(r => (
-            <tr key={r.run_id}>
-              <td><small>{r.run_id}</small></td><td>{new Date(r.created_at).toLocaleString()}</td>
-              <td className="num">{r.duration_s != null ? r.duration_s + 's' : '—'}</td>
-              <td className="num">{r.avg_mape}%</td><td className="num">{r.avg_naive}%</td>
-              <td className="num">{r.n_skus}</td><td className="num">{r.horizon}</td>
-            </tr>))}
-          </tbody></table></div>
-      </Card>
-    </>
-  )
+    <Card title="Per-product monitoring" note="Latest validation error, previous run and the change.">
+      <div className="scroll"><table className="tbl">
+        <thead><tr><th>Product</th><th>Model</th><th className="num">MAPE</th><th className="num">RMSE</th><th className="num">MAE</th><th className="num">Naive</th><th className="num">Previous</th><th className="num">Δ MAPE</th><th>Status</th></tr></thead>
+        <tbody>{monitoring.skus.map(row => <tr key={row.sku_id}>
+          <td><b>{row.sku_id}</b></td><td>{row.model}</td>
+          <td className="num">{row.mape}%</td><td className="num">{row.rmse}</td><td className="num">{row.mae}</td>
+          <td className="num">{row.naive_mape}%</td><td className="num">{row.prev_mape != null ? `${row.prev_mape}%` : '—'}</td>
+          <td className="num" style={{ color: row.delta_mape == null ? undefined : row.delta_mape > 0 ? '#b42318' : '#067647' }}>{row.delta_mape == null ? '—' : sign(row.delta_mape)}</td>
+          <td>{row.deteriorated ? <span className="pill Critical">Deteriorated</span> : row.model_changed ? <span className="pill Reorder">Model changed</span> : <span className="pill Healthy">Stable</span>}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </Card>
+
+    <Card title="Training history" note={`${list.length} saved run(s). Each retrain appends a new run.`}>
+      {chrono.length >= 2 && <Chart height={210}><LineChart data={chrono.map(row => ({ when: new Date(row.created_at).toLocaleDateString(), mape: row.avg_mape, naive: row.avg_naive }))} margin={{ left: -12 }}><CartesianGrid vertical={false} stroke="#e5e7eb" /><XAxis dataKey="when" tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><YAxis unit="%" tick={{ fontSize: 10, fill: '#6b7280' }} axisLine={false} tickLine={false} /><Tooltip formatter={value => `${value}%`} contentStyle={{ borderRadius: 10, borderColor: '#e4e7ec', fontSize: 11 }} /><Legend /><Line dataKey="naive" name="Naive" stroke="#d0d5dd" strokeWidth={2} dot /><Line dataKey="mape" name="Selected models" stroke="#175cd3" strokeWidth={2.5} dot /></LineChart></Chart>}
+      <div className="scroll" style={{ marginTop: 8 }}><table className="tbl">
+        <thead><tr><th>Run ID</th><th>When</th><th className="num">Duration</th><th className="num">Avg MAPE</th><th className="num">Naive</th><th className="num">Products</th><th className="num">Horizon</th></tr></thead>
+        <tbody>{list.map(row => <tr key={row.run_id}>
+          <td><small>{row.run_id}</small></td><td>{new Date(row.created_at).toLocaleString()}</td>
+          <td className="num">{row.duration_s != null ? `${row.duration_s}s` : '—'}</td>
+          <td className="num">{row.avg_mape}%</td><td className="num">{row.avg_naive}%</td>
+          <td className="num">{row.n_skus}</td><td className="num">{row.horizon}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </Card>
+  </>
 }
 
 export default function Analyst({ d, run }) {
-  const [sel, setSel] = useState('overview')
-  return (
-    <>
-      <div className="head"><div><h1>Model workbench</h1><p>How each algorithm is trained, validated, selected and monitored per SKU.</p></div></div>
-      <div className="side">
-        <div className="nav">
-          <button className={'navb ' + (sel === 'overview' ? 'on' : '')} style={{ '--c': '#16261f' }} onClick={() => setSel('overview')}>Overview<small>Compare all models</small></button>
-          <button className={'navb ' + (sel === 'runs' ? 'on' : '')} style={{ '--c': '#7048c8' }} onClick={() => setSel('runs')}>Model runs<small>Training history &amp; monitoring</small></button>
-          {d.skus.map(s => <button key={s.id} className={'navb ' + (sel === s.id ? 'on' : '')} style={{ '--c': s.selected_color }} onClick={() => setSel(s.id)}>{s.name}<small>{s.selected_model} · {s.selection_score} {s.metric_used.toUpperCase()}</small></button>)}
-        </div>
-        <div>{sel === 'overview' ? <Overview d={d} /> : sel === 'runs' ? <RunsView d={d} run={run} /> : <SkuView key={sel} s={d.skus.find(x => x.id === sel)} d={d} />}</div>
+  const [tab, setTab] = useState('overview')
+  const [focus, setFocus] = useState(null)
+  const focused = useMemo(() => d.skus?.find(row => row.id === focus), [d, focus])
+
+  const openProduct = id => {
+    setTab('overview')
+    setFocus(id)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  return <div className="an-page">
+    <header className="an-head">
+      <div>
+        <h1>Model workbench</h1>
+        <p>Compare models and inspect validation for each product.</p>
       </div>
-    </>
-  )
+      <div className="an-run-meta">
+        <span><b>{d.dataset.skus}</b> products</span>
+        <span><b>{d.dataset.rows.toLocaleString()}</b> daily records</span>
+        <span><b>{d.selection.n_folds}</b> validation folds</span>
+        {run?.run_id && <span className="an-run-id">run {run.run_id}</span>}
+      </div>
+    </header>
+
+    <div className="an-tabbar">
+      <button className={tab === 'overview' ? 'on' : ''} onClick={() => { setTab('overview'); setFocus(null) }}>Model overview</button>
+      <button className={tab === 'runs' ? 'on' : ''} onClick={() => setTab('runs')}>Runs &amp; monitoring</button>
+    </div>
+
+    {tab === 'overview'
+      ? (focused ? <SkuDetail sku={focused} d={d} onBack={() => setFocus(null)} /> : <Overview d={d} onFocus={openProduct} />)
+      : <RunsView d={d} run={run} />}
+  </div>
 }

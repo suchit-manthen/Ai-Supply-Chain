@@ -16,6 +16,9 @@ dist/
 *.db
 backend/data/
 
+# Tool state
+.commandcode/
+
 # OS / editors
 .DS_Store
 Thumbs.db

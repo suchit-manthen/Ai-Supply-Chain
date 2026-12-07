@@ -1,0 +1,40 @@
+IEEE-Format Review Paper - Verified References
+Generated: 2026-12-07
+Inclusion window: December 2024 to December 2026
+Verification: metadata checked against OpenAlex/Crossref records and publisher DOI links.
+
+[1] Y. Yang, M. Wang, J. Wang, P. Li, and M. Zhou, "Multi-Agent Deep Reinforcement Learning for Integrated Demand Forecasting and Inventory Optimization in Sensor-Enabled Retail Supply Chains," Sensors, vol. 25, no. 8, p. 2428, 2025.
+DOI: https://doi.org/10.3390/s25082428
+
+[2] M. A. Jahin, A. Shahriar, and M. A. Amin, "MCDFN: supply chain demand forecasting via an explainable multi-channel data fusion network model," Evolutionary Intelligence, vol. 18, no. 3, p. 66, 2025.
+DOI: https://doi.org/10.1007/s12065-025-01053-7
+
+[3] S. Praveena and S. P. Devi, "Optimizing Retail Operations through Hybrid Machine Learning and Deep Learning Techniques in Demand Forecasting," Cybernetics & Systems, vol. 57, no. 1, pp. 1-43, 2025.
+DOI: https://doi.org/10.1080/01969722.2025.2583968
+
+[4] J.-H. Kim and N.-W. Cho, "Hybrid Clustering for Retail Demand Forecasting: Combining Rule-Based and Machine Learning Methods," Forecasting, vol. 8, no. 3, p. 37, 2026.
+DOI: https://doi.org/10.3390/forecast8030037
+
+[5] A. K. Feda and E. Çağlar, "A metaheuristic-optimized extreme learning machine with SHAP-driven interpretability for retail demand forecasting," Discover Computing, vol. 29, no. 1, p. 257, 2026.
+DOI: https://doi.org/10.1007/s10791-026-10075-3
+
+[6] G. Hu, C. D. Giurcăneanu, Q. Chang, and Y. Yu, "A graph neural network-based framework for hierarchical time series forecasting in retail," Knowledge-Based Systems, vol. 350, p. 116565, 2026.
+DOI: https://doi.org/10.1016/j.knosys.2026.116565
+
+[7] Z. Wang, S. Wang, W. Cao, and F. Yang, "Robust Optimal Reconciliation for Hierarchical Time Series Forecasting With M-Estimation," Journal of Forecasting, vol. 46, no. 1, pp. 172-193, 2026.
+DOI: https://doi.org/10.1002/for.70216
+
+[8] C. Anusha and S. Maiti, "Optimizing Retail Inventory and Sales Through Advanced Time Series Forecasting Using Fine Tuned PrGB Regressor," IEEE Access, vol. 13, pp. 165328-165341, 2025.
+DOI: https://doi.org/10.1109/ACCESS.2025.3605229
+
+[9] N. Paranthaman, H. N. Perera, N. T. Thalagala, and D. Kosgoda, "Evaluating intermittent demand forecasting techniques for spare part supply chains," IFAC-PapersOnLine, vol. 59, no. 10, pp. 136-141, 2025.
+DOI: https://doi.org/10.1016/j.ifacol.2025.09.025
+
+[10] S. Mirshahi, T. Falatouri, M. Nasseri, P. Brandtner, and Z. K. Oplatková, "Two-Step Framework for Intermittent Demand Forecasting," Procedia Computer Science, vol. 278, pp. 648-654, 2026.
+DOI: https://doi.org/10.1016/j.procs.2026.03.035
+
+[11] I. Tsantilis, P. G. Giannopoulos, T. K. Dasaklis, and C. Patsakis, "A Novel Tokenization-Free GPT-2 Mechanism for Intermittent Demand Forecasting," IEEE Access, 2026.
+DOI: https://doi.org/10.1109/ACCESS.2026.3730371
+
+[12] L.-A. Pietersen and R. J. Rudman, "Data-related risks for the use of machine learning in retail customer demand forecasting," South African Journal of Business Management, vol. 56, no. 1, 2025.
+DOI: https://doi.org/10.4102/sajbm.v56i1.4766

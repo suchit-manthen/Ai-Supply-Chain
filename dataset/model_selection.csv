@@ -1,0 +1,37 @@
+sku,name,category,selected_model,validation_mape,naive_mape,improvement_points,rmse,mae,r2,reason
+milk,Fresh Milk 1L,Dairy,ARIMA,7.03,10.56,3.53,23.4,19.33,0.554,Lowest mean validation MAPE over 3 rolling-origin folds (+3.53 pts vs naive baseline).
+yogurt,Greek Yogurt 500g,Dairy,Random Forest,13.92,27.09,13.17,18.73,14.03,0.335,Lowest mean validation MAPE over 3 rolling-origin folds (+13.17 pts vs naive baseline).
+eggs,Free Range Eggs 12 Pack,Dairy,Random Forest,10.08,16.49,6.41,21.53,16.53,0.319,Lowest mean validation MAPE over 3 rolling-origin folds (+6.41 pts vs naive baseline).
+bread,Sliced Bread,Bakery,ARIMA,9.06,16.5,7.44,43.33,34.67,0.634,Lowest mean validation MAPE over 3 rolling-origin folds (+7.44 pts vs naive baseline).
+croissants,Butter Croissants 4 Pack,Bakery,Random Forest,13.17,28.04,14.87,13.63,10.8,0.465,Lowest mean validation MAPE over 3 rolling-origin folds (+14.87 pts vs naive baseline).
+bagels,Whole Wheat Bagels 6 Pack,Bakery,ARIMA,12.8,24.13,11.33,9.67,7.5,0.487,Lowest mean validation MAPE over 3 rolling-origin folds (+11.33 pts vs naive baseline).
+apples,Gala Apples 1kg,Produce,Prophet,9.55,20.61,11.06,14.93,11.87,0.698,Lowest mean validation MAPE over 3 rolling-origin folds (+11.06 pts vs naive baseline).
+bananas,Bananas 1kg,Produce,XGBoost,10.74,15.23,4.49,30.9,25.2,0.505,Lowest mean validation MAPE over 3 rolling-origin folds (+4.49 pts vs naive baseline).
+spinach,Fresh Baby Spinach 250g,Produce,XGBoost,16.68,25.03,8.35,13.83,10.83,0.199,Lowest mean validation MAPE over 3 rolling-origin folds (+8.35 pts vs naive baseline).
+chicken,Chicken Breast 1kg,Meat & Seafood,Prophet,14.22,25.4,11.18,16.87,13.2,0.442,Lowest mean validation MAPE over 3 rolling-origin folds (+11.18 pts vs naive baseline).
+beef,Lean Ground Beef 500g,Meat & Seafood,XGBoost,15.27,31.3,16.03,12.27,9.6,0.563,Lowest mean validation MAPE over 3 rolling-origin folds (+16.03 pts vs naive baseline).
+salmon,Atlantic Salmon Fillet 250g,Meat & Seafood,Prophet,19.07,28.58,9.51,10.17,8.07,0.194,Lowest mean validation MAPE over 3 rolling-origin folds (+9.51 pts vs naive baseline).
+icecream,Ice Cream Tub 1L,Frozen,Random Forest,13.85,28.32,14.47,15.23,11.03,0.435,Lowest mean validation MAPE over 3 rolling-origin folds (+14.47 pts vs naive baseline).
+peas,Frozen Garden Peas 1kg,Frozen,Random Forest,14.17,21.14,6.97,13.83,10.77,0.464,Lowest mean validation MAPE over 3 rolling-origin folds (+6.97 pts vs naive baseline).
+pizza,Frozen Margherita Pizza,Frozen,Prophet,14.92,38.04,23.12,14.8,11.47,0.647,Lowest mean validation MAPE over 3 rolling-origin folds (+23.12 pts vs naive baseline).
+soda,Soft Drink 2L,Beverages,Random Forest,10.02,44.19,34.17,48.43,30.83,0.727,Lowest mean validation MAPE over 3 rolling-origin folds (+34.17 pts vs naive baseline).
+oj,Orange Juice 1L,Beverages,Prophet,14.11,28.75,14.64,18.97,14.87,0.61,Lowest mean validation MAPE over 3 rolling-origin folds (+14.64 pts vs naive baseline).
+coffee,Ground Coffee 250g,Beverages,Random Forest,17.48,36.09,18.61,12.67,10.07,0.638,Lowest mean validation MAPE over 3 rolling-origin folds (+18.61 pts vs naive baseline).
+chips,Potato Chips 150g,Snacks,XGBoost,9.71,31.32,21.61,40.53,30.17,0.788,Lowest mean validation MAPE over 3 rolling-origin folds (+21.61 pts vs naive baseline).
+chocolate,Milk Chocolate Bar 100g,Snacks,Random Forest,11.51,17.47,5.96,27.7,21.87,0.603,Lowest mean validation MAPE over 3 rolling-origin folds (+5.96 pts vs naive baseline).
+peanuts,Salted Peanuts 300g,Snacks,Random Forest,14.67,29.93,15.26,11.53,8.97,0.545,Lowest mean validation MAPE over 3 rolling-origin folds (+15.26 pts vs naive baseline).
+rice,Basmati Rice 5kg,Staples,Random Forest,9.36,15.11,5.75,12.93,10.43,0.576,Lowest mean validation MAPE over 3 rolling-origin folds (+5.75 pts vs naive baseline).
+pasta,Pasta 500g,Staples,Prophet,12.49,26.64,14.15,13.5,10.83,0.523,Lowest mean validation MAPE over 3 rolling-origin folds (+14.15 pts vs naive baseline).
+oliveoil,Extra Virgin Olive Oil 750ml,Staples,ARIMA,15.46,22.34,6.88,9.13,6.83,0.241,Lowest mean validation MAPE over 3 rolling-origin folds (+6.88 pts vs naive baseline).
+detergent,Laundry Detergent 2L,Household,ARIMA,20.96,43.46,22.5,10.03,8.17,0.403,Lowest mean validation MAPE over 3 rolling-origin folds (+22.50 pts vs naive baseline).
+papertowels,Paper Towels 6 Roll Pack,Household,ARIMA,13.54,27.62,14.08,8.5,7.03,0.576,Lowest mean validation MAPE over 3 rolling-origin folds (+14.08 pts vs naive baseline).
+dishsoap,Dish Soap 500ml,Household,ARIMA,15.42,29.16,13.74,10.03,7.9,0.473,Lowest mean validation MAPE over 3 rolling-origin folds (+13.74 pts vs naive baseline).
+toothpaste,Toothpaste 100ml,Personal Care,Random Forest,12.64,24.75,12.11,9.87,7.77,0.382,Lowest mean validation MAPE over 3 rolling-origin folds (+12.11 pts vs naive baseline).
+shampoo,Shampoo 400ml,Personal Care,ARIMA,17.62,34.36,16.74,8.7,7.13,0.398,Lowest mean validation MAPE over 3 rolling-origin folds (+16.74 pts vs naive baseline).
+soap,Bar Soap 4 Pack,Personal Care,ARIMA,16.62,29.36,12.74,7.0,5.6,0.347,Lowest mean validation MAPE over 3 rolling-origin folds (+12.74 pts vs naive baseline).
+dogfood,Dry Dog Food 3kg,Pet,ARIMA,16.56,31.76,15.2,6.3,5.07,0.419,Lowest mean validation MAPE over 3 rolling-origin folds (+15.20 pts vs naive baseline).
+catpouches,Cat Food Pouches 12 Pack,Pet,Prophet,14.67,32.59,17.92,9.13,7.07,0.433,Lowest mean validation MAPE over 3 rolling-origin folds (+17.92 pts vs naive baseline).
+catlitter,Clumping Cat Litter 10L,Pet,XGBoost,23.55,32.98,9.43,5.63,4.57,-0.085,Lowest mean validation MAPE over 3 rolling-origin folds (+9.43 pts vs naive baseline).
+sweets,Festive Sweets Box,Seasonal,Random Forest,18.41,59.52,41.11,15.33,10.77,0.783,Lowest mean validation MAPE over 3 rolling-origin folds (+41.11 pts vs naive baseline).
+hotcross,Hot Cross Buns 6 Pack,Seasonal,Random Forest,21.3,52.01,30.71,10.07,8.0,0.621,Lowest mean validation MAPE over 3 rolling-origin folds (+30.71 pts vs naive baseline).
+cider,Sparkling Cider 750ml,Seasonal,XGBoost,20.19,46.69,26.5,7.93,5.93,0.553,Lowest mean validation MAPE over 3 rolling-origin folds (+26.50 pts vs naive baseline).

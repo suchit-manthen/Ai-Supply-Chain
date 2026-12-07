@@ -1,7 +1,16 @@
-"""Synthetic (but realistic) supermarket sales data generator.
+"""Ultra-realistic synthetic supermarket demand generator.
 
-Demand for each SKU = base * trend * weekday pattern * annual season * holiday lift
-                      * promo lift (price elasticity) * temperature effect * noise
+The demo store carries 36 SKUs across 12 departments. Each SKU has a realistic
+price, margin, supplier lead time, shelf life and demand velocity. Daily demand
+is built from:
+
+    base demand * growth trend * weekday pattern * annual season
+    * holiday ramp * payday bump * promo price elasticity * temperature effect
+    * multiplicative noise
+
+Occasional stockouts censor recorded sales (the product had demand but could not
+be sold), which makes the series behave like real retail data instead of a clean
+curve. Everything is deterministic for a given seed and needs no external files.
 """
 import numpy as np
 import pandas as pd
@@ -9,57 +18,121 @@ import pandas as pd
 # Re-exported for backwards compatibility; the single source of truth is config.py.
 from config import HORIZON, HOLDOUT, SEED
 
-# legacy_model = the algorithm this SKU was originally hard-coded to. Kept for
-# reference only; it no longer drives the forecast (see selection.py).
+# ---------------------------------------------------------------------------
+# Department-level weekday shapes (Mon..Sun). Individual SKUs inherit one and
+# can still override any parameter through _product().
+# ---------------------------------------------------------------------------
+W_DAIRY = [1.10, 0.95, 0.92, 0.95, 1.02, 1.12, 1.14]
+W_BAKERY = [1.05, 0.95, 0.93, 0.95, 1.00, 1.15, 1.10]
+W_PRODUCE = [0.95, 0.90, 0.92, 0.95, 1.05, 1.25, 1.20]
+W_MEAT = [0.82, 0.84, 0.90, 0.98, 1.12, 1.28, 1.30]
+W_FROZEN = [0.90, 0.88, 0.92, 0.96, 1.08, 1.30, 1.24]
+W_BEVERAGES = [0.90, 0.86, 0.90, 0.96, 1.10, 1.28, 1.20]
+W_SNACKS = [0.86, 0.84, 0.90, 0.96, 1.10, 1.34, 1.30]
+W_STAPLES = [0.88, 0.88, 0.92, 0.96, 1.02, 1.20, 1.16]
+W_HOUSEHOLD = [0.92, 0.93, 0.95, 0.98, 1.00, 1.12, 1.10]
+W_CARE = [0.95, 0.94, 0.96, 0.98, 1.00, 1.08, 1.07]
+W_PET = [0.95, 0.94, 0.95, 0.97, 1.00, 1.08, 1.07]
+W_SEASONAL = [0.90, 0.86, 0.90, 0.95, 1.05, 1.30, 1.25]
+
+
+def _product(pid, name, category, base, price, cost, lead, shelf, stock_days, max_cover,
+             weekly, season, temp, promo, holiday, noise, stockout=0.010, growth=0.05):
+    """Build a complete SKU spec from realistic retail attributes."""
+    return dict(
+        id=pid, name=name, category=category, legacy_model=None,
+        base=base, price=price, cost=cost, lead=lead, shelf=shelf,
+        stock_days=stock_days, max_cover=max_cover, on_order=0,
+        weekly=weekly, season=season, temp=temp, promo=promo,
+        holiday=holiday, noise=noise, stockout=stockout, growth=growth,
+    )
+
+
 PRODUCTS = [
-    dict(id="milk", name="Fresh Milk 1L", category="Dairy", legacy_model="ARIMA", base=240, price=1.20, cost=0.85,
-         lead=2, shelf=5, stock_days=1.6, on_order=0, max_cover=6,
-         weekly=[1.10, .95, .92, .95, 1.02, 1.12, 1.14], season=.03, temp=0.0, promo=.3, holiday=.05, noise=.06),
-    dict(id="rice", name="Basmati Rice 5kg", category="Staples", legacy_model="ARIMA", base=95, price=9.50, cost=7.10,
-         lead=4, shelf=365, stock_days=9, on_order=0, max_cover=30,
-         weekly=[.85, .85, .88, .92, 1.0, 1.3, 1.25], season=.04, temp=0.0, promo=.5, holiday=.08, noise=.07),
-    dict(id="icecream", name="Ice Cream Tub", category="Frozen", legacy_model="Prophet", base=70, price=4.80, cost=3.00,
-         lead=3, shelf=180, stock_days=2.0, on_order=0, max_cover=14,
-         weekly=[.85, .85, .9, .95, 1.1, 1.35, 1.3], season=.55, temp=.045, promo=.9, holiday=.15, noise=.10),
-    dict(id="sweets", name="Festive Sweets Box", category="Seasonal", legacy_model="Prophet", base=38, price=12.0, cost=7.50,
-         lead=5, shelf=60, stock_days=20, on_order=0, max_cover=35,
-         weekly=[.9, .85, .9, .95, 1.05, 1.3, 1.25], season=.15, temp=0.0, promo=.8, holiday=1.8, noise=.12),
-    dict(id="soda", name="Soft Drink 2L", category="Beverages", legacy_model="XGBoost", base=180, price=2.10, cost=1.30,
-         lead=3, shelf=270, stock_days=2.4, on_order=0, max_cover=14,
-         weekly=[.88, .85, .9, .95, 1.1, 1.3, 1.22], season=.2, temp=.03, promo=1.6, holiday=.25, noise=.08),
-    dict(id="chips", name="Potato Chips 150g", category="Snacks", legacy_model="XGBoost", base=210, price=1.90, cost=1.10,
-         lead=3, shelf=120, stock_days=13, on_order=0, max_cover=12,
-         weekly=[.85, .82, .88, .95, 1.1, 1.35, 1.3], season=.06, temp=0.0, promo=1.4, holiday=.3, noise=.09),
-    dict(id="veg", name="Fresh Vegetables (kg)", category="Produce", legacy_model="Random Forest", base=520, price=2.60, cost=1.60,
-         lead=1, shelf=4, stock_days=1.1, on_order=0, max_cover=4,
-         weekly=[.95, .9, .92, .95, 1.05, 1.25, 1.2], season=.10, temp=-.006, promo=.35, holiday=.12, noise=.13),
-    dict(id="bread", name="Sliced Bread", category="Bakery", legacy_model="Random Forest", base=310, price=1.80, cost=1.05,
-         lead=1, shelf=3, stock_days=3.8, on_order=0, max_cover=3,
-         weekly=[1.05, .95, .93, .95, 1.0, 1.1, 1.08], season=.02, temp=0.0, promo=.5, holiday=.10, noise=.11),
-    dict(id="eggs", name="Free Range Eggs 12 Pack", category="Dairy", legacy_model="ARIMA", base=125, price=4.20, cost=2.75,
-         lead=2, shelf=28, stock_days=4.5, on_order=0, max_cover=18,
-         weekly=[.92, .9, .94, .97, 1.02, 1.15, 1.1], season=.03, temp=0.0, promo=.45, holiday=.12, noise=.08),
-    dict(id="yogurt", name="Greek Yogurt 500g", category="Dairy", legacy_model="Prophet", base=82, price=3.60, cost=2.20,
-         lead=3, shelf=21, stock_days=2.3, on_order=0, max_cover=12,
-         weekly=[.9, .88, .94, .98, 1.05, 1.18, 1.12], season=.08, temp=.006, promo=.8, holiday=.16, noise=.11),
-    dict(id="chicken", name="Chicken Breast 1kg", category="Meat", legacy_model="Random Forest", base=74, price=8.90, cost=6.10,
-         lead=2, shelf=5, stock_days=1.4, on_order=0, max_cover=4,
-         weekly=[.82, .84, .9, .98, 1.12, 1.28, 1.3], season=.04, temp=0.0, promo=.55, holiday=.2, noise=.12),
-    dict(id="apples", name="Gala Apples 1kg", category="Produce", legacy_model="XGBoost", base=105, price=3.40, cost=2.00,
-         lead=2, shelf=18, stock_days=3.2, on_order=0, max_cover=12,
-         weekly=[.92, .9, .94, .98, 1.03, 1.15, 1.14], season=.16, temp=.003, promo=.6, holiday=.12, noise=.10),
-    dict(id="pasta", name="Pasta 500g", category="Staples", legacy_model="ARIMA", base=68, price=1.70, cost=0.95,
-         lead=4, shelf=365, stock_days=12, on_order=0, max_cover=35,
-         weekly=[.88, .9, .92, .96, 1.02, 1.16, 1.12], season=.04, temp=0.0, promo=.9, holiday=.18, noise=.09),
-    dict(id="coffee", name="Ground Coffee 250g", category="Beverages", legacy_model="Prophet", base=46, price=6.80, cost=4.20,
-         lead=5, shelf=270, stock_days=8, on_order=0, max_cover=30,
-         weekly=[.94, .95, 1.0, 1.02, 1.06, 1.03, 1.0], season=.06, temp=0.0, promo=1.1, holiday=.3, noise=.12),
-    dict(id="detergent", name="Laundry Detergent 2L", category="Household", legacy_model="XGBoost", base=31, price=8.50, cost=5.60,
-         lead=7, shelf=730, stock_days=18, on_order=0, max_cover=60,
-         weekly=[.9, .92, .95, .98, 1.0, 1.12, 1.1], season=.03, temp=0.0, promo=1.25, holiday=.35, noise=.10),
-    dict(id="papertowels", name="Paper Towels 6 Roll Pack", category="Household", legacy_model="Random Forest", base=39, price=5.20, cost=3.10,
-         lead=5, shelf=730, stock_days=9, on_order=0, max_cover=40,
-         weekly=[.9, .91, .94, .98, 1.0, 1.16, 1.14], season=.02, temp=0.0, promo=.85, holiday=.25, noise=.09),
+    # --- Dairy -------------------------------------------------------------
+    _product("milk", "Fresh Milk 1L", "Dairy", 240, 1.20, 0.85, 2, 5, 1.6, 6,
+             W_DAIRY, 0.03, 0.000, 0.30, 0.05, 0.060, stockout=0.008),
+    _product("yogurt", "Greek Yogurt 500g", "Dairy", 82, 3.60, 2.20, 3, 21, 2.3, 12,
+             W_DAIRY, 0.08, 0.006, 0.80, 0.16, 0.110, stockout=0.012),
+    _product("eggs", "Free Range Eggs 12 Pack", "Dairy", 125, 4.20, 2.75, 2, 28, 4.5, 18,
+             W_DAIRY, 0.03, 0.000, 0.45, 0.12, 0.080, stockout=0.010),
+    # --- Bakery ------------------------------------------------------------
+    _product("bread", "Sliced Bread", "Bakery", 310, 1.80, 1.05, 1, 3, 3.8, 3,
+             W_BAKERY, 0.02, 0.000, 0.50, 0.10, 0.110, stockout=0.010),
+    _product("croissants", "Butter Croissants 4 Pack", "Bakery", 65, 3.20, 1.80, 1, 4, 2.0, 4,
+             W_BAKERY, 0.05, 0.000, 0.70, 0.12, 0.120, stockout=0.015),
+    _product("bagels", "Whole Wheat Bagels 6 Pack", "Bakery", 48, 2.90, 1.60, 2, 7, 5.0, 7,
+             W_BAKERY, 0.03, 0.000, 0.50, 0.10, 0.100, stockout=0.012),
+    # --- Produce -----------------------------------------------------------
+    _product("apples", "Gala Apples 1kg", "Produce", 105, 3.40, 2.00, 2, 18, 3.2, 12,
+             W_PRODUCE, 0.16, 0.003, 0.60, 0.12, 0.100, stockout=0.015),
+    _product("bananas", "Bananas 1kg", "Produce", 190, 1.30, 0.70, 2, 7, 2.5, 7,
+             W_PRODUCE, 0.10, 0.002, 0.50, 0.10, 0.120, stockout=0.018),
+    _product("spinach", "Fresh Baby Spinach 250g", "Produce", 55, 3.20, 1.80, 1, 4, 1.2, 4,
+             W_PRODUCE, 0.20, -0.004, 0.40, 0.10, 0.130, stockout=0.020),
+    # --- Meat & Seafood ----------------------------------------------------
+    _product("chicken", "Chicken Breast 1kg", "Meat & Seafood", 74, 8.90, 6.10, 2, 5, 1.4, 4,
+             W_MEAT, 0.04, 0.000, 0.55, 0.20, 0.120, stockout=0.018),
+    _product("beef", "Lean Ground Beef 500g", "Meat & Seafood", 52, 7.50, 5.20, 3, 5, 1.6, 4,
+             W_MEAT, 0.05, 0.000, 0.50, 0.18, 0.130, stockout=0.018),
+    _product("salmon", "Atlantic Salmon Fillet 250g", "Meat & Seafood", 34, 12.50, 8.80, 3, 3, 1.3, 3,
+             W_MEAT, 0.06, 0.000, 0.45, 0.22, 0.140, stockout=0.020),
+    # --- Frozen ------------------------------------------------------------
+    _product("icecream", "Ice Cream Tub 1L", "Frozen", 70, 4.80, 3.00, 3, 180, 2.0, 14,
+             W_FROZEN, 0.55, 0.045, 0.90, 0.15, 0.100, stockout=0.012),
+    _product("peas", "Frozen Garden Peas 1kg", "Frozen", 60, 2.40, 1.30, 4, 365, 8.0, 30,
+             W_FROZEN, 0.20, 0.000, 0.60, 0.12, 0.100, stockout=0.012),
+    _product("pizza", "Frozen Margherita Pizza", "Frozen", 55, 5.50, 3.40, 3, 270, 5.0, 14,
+             W_FROZEN, 0.10, 0.000, 1.00, 0.15, 0.110, stockout=0.014),
+    # --- Beverages ---------------------------------------------------------
+    _product("soda", "Soft Drink 2L", "Beverages", 180, 2.10, 1.30, 3, 270, 2.4, 14,
+             W_BEVERAGES, 0.20, 0.030, 1.60, 0.25, 0.080, stockout=0.010),
+    _product("oj", "Orange Juice 1L", "Beverages", 90, 3.50, 2.10, 2, 10, 1.8, 10,
+             W_BEVERAGES, 0.12, 0.010, 0.90, 0.15, 0.100, stockout=0.014),
+    _product("coffee", "Ground Coffee 250g", "Beverages", 46, 6.80, 4.20, 5, 270, 8.0, 30,
+             W_BEVERAGES, 0.06, 0.000, 1.10, 0.30, 0.120, stockout=0.012),
+    # --- Snacks ------------------------------------------------------------
+    _product("chips", "Potato Chips 150g", "Snacks", 210, 1.90, 1.10, 3, 120, 13.0, 12,
+             W_SNACKS, 0.06, 0.000, 1.40, 0.30, 0.090, stockout=0.012),
+    _product("chocolate", "Milk Chocolate Bar 100g", "Snacks", 140, 1.60, 0.90, 4, 180, 10.0, 18,
+             W_SNACKS, 0.10, 0.000, 1.20, 0.35, 0.100, stockout=0.014),
+    _product("peanuts", "Salted Peanuts 300g", "Snacks", 45, 3.10, 1.80, 5, 270, 12.0, 30,
+             W_SNACKS, 0.04, 0.000, 0.80, 0.20, 0.100, stockout=0.014),
+    # --- Staples -----------------------------------------------------------
+    _product("rice", "Basmati Rice 5kg", "Staples", 95, 9.50, 7.10, 4, 365, 9.0, 30,
+             W_STAPLES, 0.04, 0.000, 0.50, 0.08, 0.070, stockout=0.008),
+    _product("pasta", "Pasta 500g", "Staples", 68, 1.70, 0.95, 4, 365, 12.0, 35,
+             W_STAPLES, 0.04, 0.000, 0.90, 0.18, 0.090, stockout=0.010),
+    _product("oliveoil", "Extra Virgin Olive Oil 750ml", "Staples", 40, 8.90, 6.20, 6, 540, 15.0, 45,
+             W_STAPLES, 0.05, 0.000, 0.60, 0.15, 0.100, stockout=0.012),
+    # --- Household ---------------------------------------------------------
+    _product("detergent", "Laundry Detergent 2L", "Household", 31, 8.50, 5.60, 7, 730, 18.0, 60,
+             W_HOUSEHOLD, 0.03, 0.000, 1.25, 0.35, 0.100, stockout=0.012),
+    _product("papertowels", "Paper Towels 6 Roll Pack", "Household", 39, 5.20, 3.10, 5, 730, 9.0, 40,
+             W_HOUSEHOLD, 0.02, 0.000, 0.85, 0.25, 0.090, stockout=0.010),
+    _product("dishsoap", "Dish Soap 500ml", "Household", 44, 2.70, 1.50, 4, 540, 10.0, 40,
+             W_HOUSEHOLD, 0.04, 0.000, 0.80, 0.20, 0.100, stockout=0.012),
+    # --- Personal Care -----------------------------------------------------
+    _product("toothpaste", "Toothpaste 100ml", "Personal Care", 48, 3.90, 2.20, 5, 730, 14.0, 45,
+             W_CARE, 0.04, 0.000, 0.70, 0.15, 0.090, stockout=0.010),
+    _product("shampoo", "Shampoo 400ml", "Personal Care", 36, 5.50, 3.20, 6, 730, 12.0, 45,
+             W_CARE, 0.05, 0.000, 0.80, 0.18, 0.100, stockout=0.012),
+    _product("soap", "Bar Soap 4 Pack", "Personal Care", 30, 2.40, 1.30, 5, 730, 16.0, 50,
+             W_CARE, 0.03, 0.000, 0.60, 0.12, 0.090, stockout=0.010),
+    # --- Pet ---------------------------------------------------------------
+    _product("dogfood", "Dry Dog Food 3kg", "Pet", 26, 12.90, 9.10, 7, 365, 15.0, 45,
+             W_PET, 0.04, 0.000, 0.60, 0.20, 0.090, stockout=0.010),
+    _product("catpouches", "Cat Food Pouches 12 Pack", "Pet", 40, 8.50, 5.90, 6, 270, 9.0, 30,
+             W_PET, 0.05, 0.000, 0.70, 0.22, 0.100, stockout=0.012),
+    _product("catlitter", "Clumping Cat Litter 10L", "Pet", 18, 7.50, 4.80, 8, 730, 20.0, 60,
+             W_PET, 0.03, 0.000, 0.50, 0.15, 0.090, stockout=0.010),
+    # --- Seasonal ----------------------------------------------------------
+    _product("sweets", "Festive Sweets Box", "Seasonal", 38, 12.00, 7.50, 5, 60, 20.0, 35,
+             W_SEASONAL, 0.15, 0.000, 0.80, 1.80, 0.120, stockout=0.025, growth=0.03),
+    _product("hotcross", "Hot Cross Buns 6 Pack", "Seasonal", 30, 2.50, 1.30, 2, 7, 4.0, 7,
+             W_SEASONAL, 0.10, 0.000, 0.50, 1.20, 0.120, stockout=0.020, growth=0.03),
+    _product("cider", "Sparkling Cider 750ml", "Seasonal", 22, 6.90, 4.30, 5, 270, 8.0, 30,
+             W_SEASONAL, 0.12, 0.000, 0.70, 1.00, 0.110, stockout=0.018, growth=0.03),
 ]
 
 
@@ -78,7 +151,7 @@ def holiday_table(years):
     """US calendar of holidays and retail events used for enrichment.
 
     Each row is (name, date). The demand-lift derived from this table feeds the
-    models automatically for both synthetic and uploaded data.
+    models automatically for both synthetic data and any CSV source.
     """
     rows = []
     for y in years:
@@ -110,12 +183,13 @@ def _holiday_lift(dates, hol):
     for d in hol["ds"]:
         delta = (dates - d).days.values
         out += np.where((delta >= -7) & (delta <= 0), np.exp(delta / 3.0), 0)
-        out -= np.where((delta > 0) & (delta <= 2), .15, 0)
+        out -= np.where((delta > 0) & (delta <= 2), 0.15, 0)
     return out
 
 
-def generate(seed=SEED):
-    """Returns full timeline (history + HORIZON future days), long format."""
+def generate(seed=SEED, products=None):
+    """Return the full timeline (3 years of history + HORIZON future days)."""
+    products = products or PRODUCTS
     rng = np.random.default_rng(seed)
     end = pd.Timestamp.today().normalize() - pd.Timedelta(days=1)
     dates = pd.date_range(end - pd.Timedelta(days=3 * 365 - 1), end + pd.Timedelta(days=HORIZON))
@@ -123,26 +197,48 @@ def generate(seed=SEED):
     hol = holiday_table(range(dates[0].year, dates[-1].year + 1))
     hl = _holiday_lift(dates, hol)
     doy = dates.dayofyear.values
-    # temperature (deg C): annual cycle + weather noise; forecast days use the same generator (weather forecast)
+    # Temperature: annual cycle plus realistic day-to-day weather noise.
     temp = 22 + 9 * np.sin(2 * np.pi * (doy - 110) / 365) + rng.normal(0, 2.2, n)
+    # Payday: households spend a little more at the start and middle of the month.
+    day_of_month = dates.day.values
+    payday = np.where((day_of_month == 1) | (day_of_month == 15), 1.06,
+                      np.where((day_of_month == 2) | (day_of_month == 16), 1.02, 1.0))
+    elapsed_years = np.arange(n) / 365.0
     frames = []
-    for p in PRODUCTS:
-        # planned promotions: blocks of 3-7 days, ~14% of days, discount 10-30%
+
+    for p in products:
+        # Planned promotions: blocks of 3-7 days, ~14% of days, 10-30% off.
         disc = np.zeros(n)
         i = int(rng.integers(5, 20))
         while i < n:
-            L = int(rng.integers(3, 8)); disc[i:i + L] = rng.choice([.10, .15, .20, .25, .30])
-            i += L + int(rng.integers(14, 40))
+            length = int(rng.integers(3, 8))
+            disc[i:i + length] = rng.choice([0.10, 0.15, 0.20, 0.25, 0.30])
+            i += length + int(rng.integers(14, 40))
+
         season = 1 + p["season"] * np.sin(2 * np.pi * (doy - 100) / 365)
-        trend = 1 + 0.05 * np.arange(n) / 365            # slow ~5%/yr growth
+        growth = 1 + p.get("growth", 0.05) * elapsed_years
         weekly = np.array(p["weekly"])[dates.dayofweek.values]
         tempfx = np.exp(p["temp"] * (temp - 22))
-        lam = (p["base"] * trend * weekly * season * tempfx * (1 + p["holiday"] * hl)
-               * (1 + p["promo"] * disc * 3) * rng.lognormal(0, p["noise"], n))
+        # Shelf prices drift up slowly over time and fall with each promotion.
+        price = np.round(p["price"] * (1 - disc) * (1 + 0.03 * elapsed_years), 2)
+
+        lam = (p["base"] * growth * weekly * season * tempfx
+               * (1 + p["holiday"] * hl) * payday
+               * (1 + p["promo"] * disc * 3)
+               * rng.lognormal(0, p["noise"], n))
         sales = rng.poisson(np.maximum(lam, 1)).astype(float)
-        f = pd.DataFrame(dict(date=dates, product=p["id"], sales=sales, discount=disc,
-                              price=np.round(p["price"] * (1 - disc), 2), temp=np.round(temp, 1),
-                              holiday_lift=hl))
-        frames.append(f)
+
+        # Stockouts: on a small share of days the shelf is empty, so recorded
+        # sales are censored (the customer demand existed but was not served).
+        stockout_days = rng.random(n) < float(p.get("stockout", 0.01))
+        censored = stockout_days & (rng.random(n) < 0.75)
+        sales = np.where(censored, np.floor(sales * rng.uniform(0, 0.4, n)), sales)
+
+        frames.append(pd.DataFrame(dict(
+            date=dates, product=p["id"], sales=sales, discount=disc,
+            price=price, temp=np.round(temp, 1), holiday_lift=hl,
+            stockout=censored.astype(int),
+        )))
+
     df = pd.concat(frames, ignore_index=True)
     return df, end, hol

@@ -11,8 +11,24 @@ def test_load_synthetic_shape_and_stockout_column():
     df, end, hol = datasource.load_synthetic(42)
     assert df["product"].nunique() == len(PRODUCTS)
     assert "stockout" in df.columns
-    assert (df["stockout"] == 0).all()
+    assert set(df["stockout"].unique()) <= {0, 1}
+    assert int(df["stockout"].sum()) > 0  # stockouts censor some recorded sales
     assert df[df.date > end].groupby("product").size().eq(HORIZON).all()
+
+
+def test_correct_stockouts_uses_only_prior_observed_days():
+    dates = pd.date_range("2024-01-01", periods=36, freq="D")
+    # Every Monday sells ~100; the final Monday is censored to 3 units.
+    sales = [100.0 if d.weekday() == 0 else 50.0 for d in dates]
+    sales[-1] = 3.0
+    stockout = [0] * 35 + [1]
+    frame = pd.DataFrame({"date": dates, "product": "milk", "sales": sales, "stockout": stockout})
+
+    corrected = datasource.correct_stockouts(frame)
+    repaired = corrected[corrected["stockout"] == 1]["sales"].iloc[0]
+    assert repaired == pytest.approx(100.0)
+    # Non-stockout rows are never modified.
+    assert (corrected[corrected["stockout"] == 0]["sales"] == frame[corrected["stockout"] == 0]["sales"]).all()
 
 
 def test_load_data_dispatch():

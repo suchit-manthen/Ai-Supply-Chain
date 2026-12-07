@@ -7,11 +7,14 @@ MODELS = {"ARIMA", "Prophet", "XGBoost", "Random Forest"}
 
 
 def test_products_configuration():
-    assert len(PRODUCTS) == 16
-    assert len({p["id"] for p in PRODUCTS}) == 16
-    # legacy_model is reference-only metadata
-    assert {p["legacy_model"] for p in PRODUCTS} <= MODELS
+    assert len(PRODUCTS) == 36
+    assert len({p["id"] for p in PRODUCTS}) == 36
+    assert len({p["category"] for p in PRODUCTS}) >= 10
+    # legacy_model is optional reference-only metadata
+    assert all(p.get("legacy_model") is None or p["legacy_model"] in MODELS for p in PRODUCTS)
     assert all("model" not in p for p in PRODUCTS)
+    assert all(p["price"] > p["cost"] >= 0 for p in PRODUCTS)
+    assert all(1 <= p["lead"] <= 14 and p["stock_days"] > 0 for p in PRODUCTS)
 
 
 def test_generate_is_deterministic_with_seed():

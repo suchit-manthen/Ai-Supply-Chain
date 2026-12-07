@@ -1,0 +1,634 @@
+
+\documentclass[12pt,a4paper]{report}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.45em}
+
+\newcommand{\studentname}{Student Name}
+\newcommand{\rollnumber}{Roll Number}
+\newcommand{\guidename}{Project Guide}
+\newcommand{\collegename}{College Name}
+\newcommand{\deptname}{Department of Artificial Intelligence and Machine Learning}
+\newcommand{\academicyear}{2026--27}
+\newcommand{\projecttitle}{AI-Based Supply Chain Demand Forecasting and Inventory Optimization System}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+{\Large \collegename}\\[0.4cm]
+{\large \deptname}\\[1.6cm]
+{\large A PROJECT REPORT ON}\\[0.4cm]
+{\bfseries\LARGE \projecttitle}\\[1.4cm]
+{\large Submitted in partial fulfilment of the requirements for the degree of}\\[0.2cm]
+{\large Bachelor of Engineering (Artificial Intelligence and Machine Learning)}\\[1.2cm]
+\begin{tabular}{@{}ll@{}}
+Submitted by: & \studentname \\
+Roll number: & \rollnumber \\
+Project guide: & \guidename \\
+\end{tabular}
+\vfill
+{\large Academic Year \academicyear}
+\end{titlepage}
+
+\pagenumbering{roman}
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+This report presents StockSense, an end-to-end demand forecasting and inventory
+optimization system for a supermarket. The system models 36 SKUs across 12
+departments over three years of daily sales. Four forecasting approaches---ARIMA
+(SARIMAX), Prophet, XGBoost and Random Forest---are evaluated independently for
+every SKU using three-fold walk-forward validation and a lag-7 naive baseline.
+The model with the lowest mean validation error is selected per SKU, refit on all
+history, and used to produce a 28-day forecast with a horizon-aware confidence
+interval. Forecasts are converted into safety stock, reorder points, days of
+cover, recommended order quantities, and stockout/overstock classifications. On
+the final run, the selected models achieved a mean validation MAPE of
+14.47\% against 29.24\% for the naive baseline, a
+50.5\% reduction in error. Random Forest was selected for 13
+SKUs, ARIMA for 10, Prophet for 7 and XGBoost for 6. The system is implemented
+as a Flask API with SQLite persistence and a React dashboard for store owners
+and analysts.
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\clearpage
+\pagenumbering{arabic}
+
+\chapter{Introduction}
+\section{Background}
+Supply chains face a persistent tension between stockouts and excess inventory.
+Underestimating demand loses sales and customers; overestimating demand ties up
+working capital and increases storage and markdown costs. A demand forecast is
+useful only when it is connected to an inventory decision: how much safety stock
+to carry, when to reorder, and how much to order.
+
+This project builds a complete demonstration of that chain for a supermarket.
+It starts from daily sales, produces a demand forecast, and translates that
+forecast into concrete replenishment recommendations. The project is deliberately
+implemented on a synthetic but realistic dataset so that the complete pipeline
+can be demonstrated without exposing real store data.
+
+\section{Problem Statement}
+Given historical daily sales for a catalog of SKUs, the system must:
+\begin{enumerate}[leftmargin=*]
+  \item forecast demand for the next 28 days;
+  \item compare several forecasting approaches rather than assuming one is best;
+  \item select the most suitable model for each SKU using forward-looking
+        validation;
+  \item combine the forecast with current stock, supplier lead time and demand
+        variability to classify inventory status;
+  \item recommend a reorder point and an order quantity; and
+  \item present the results through a clear web dashboard for a store owner and
+        an analyst.
+\end{enumerate}
+
+\section{Objectives}
+\begin{itemize}[leftmargin=*]
+  \item Generate a realistic, reproducible multi-department SKU dataset.
+  \item Engineer calendar, promotion, price, weather and holiday features.
+  \item Implement and compare ARIMA, Prophet, XGBoost and Random Forest.
+  \item Evaluate every model with walk-forward validation and MAE, RMSE and MAPE.
+  \item Select the lowest-error model per SKU and produce a 28-day forecast.
+  \item Calculate safety stock, reorder point, cover and order quantity.
+  \item Deliver a Flask API and a React dashboard with store and analyst views.
+\end{itemize}
+
+\section{Scope and Assumptions}
+The demonstration uses a single synthetic supermarket with 36 SKUs across 12
+departments. The forecast horizon is 28 days. Inventory inputs such as stock,
+lead time, cost and shelf life are part of the synthetic catalog; added products
+derive them from a small form. All operational values are clearly labelled as
+demo data. The system is not intended for production authentication, real store
+integration, or automated purchasing.
+
+\chapter{Background and Related Work}
+\section{Time-Series Forecasting}
+ARIMA and its seasonal extension SARIMAX model a series through autoregressive,
+differencing and moving-average terms. They are strong when demand is smooth,
+autocorrelated and has a stable weekly cycle. Prophet decomposes a series into
+trend, weekly and yearly seasonality and explicit holiday windows, which suits
+retail demand with strong calendar effects. Gradient-boosted trees (XGBoost) and
+Random Forests learn non-linear relationships from engineered features and are
+robust when promotions, price and weather interact.
+
+\section{Forecast Evaluation}
+A naive lag-7 baseline predicts the same weekday from the previous week. It is a
+useful reference: a model should beat it before its added complexity is
+justified. Walk-forward validation repeatedly trains on the past and tests on the
+next 28 days, which respects the temporal order of the data and avoids leakage.
+
+\section{Inventory Models}
+The system uses the classical inventory concepts of safety stock, reorder point
+and economic order quantity (EOQ). Safety stock protects against forecast error
+during the supplier lead time; the reorder point is the expected lead-time demand
+plus safety stock; EOQ is a reference order size based on annual demand, order
+cost and holding cost.
+
+\section{Related Work}
+The M5 Walmart competition demonstrated that no single forecasting family
+dominates every product, and that model combination and careful validation are
+important. Retail forecasting studies consistently show that calendar effects,
+promotions and price are material drivers. This project follows that evidence by
+selecting a model per SKU from measured performance rather than fixing one
+algorithm.
+
+\chapter{Dataset and Preprocessing}
+\section{Synthetic Dataset}
+The dataset contains 36 SKUs across 12 departments and
+three years of daily observations. Each SKU has a realistic base demand, price,
+cost, margin, supplier lead time, shelf life and target cover. Daily expected
+demand is constructed from several factors:
+\begin{equation}
+\lambda_t = B \cdot G_t \cdot W_{d(t)} \cdot S_t \cdot T_t \cdot H_t \cdot P_t
+\cdot \left(1 + 3\pi D_t\right) \cdot \varepsilon_t,
+\end{equation}
+where $B$ is the base demand, $G_t$ a slow growth trend, $W_{d(t)}$ the weekday
+multiplier, $S_t$ annual seasonality, $T_t$ a temperature effect, $H_t$ the
+holiday ramp, $P_t$ a payday effect, $D_t$ the promotion discount and
+$\varepsilon_t$ multiplicative noise. Sales are drawn from a Poisson distribution
+around $\lambda_t$. Prices fall with discounts and drift upward slowly over time.
+
+\section{Promotions, Holidays and Stockouts}
+Promotions occur in blocks of three to seven days, cover about 16\% of days and
+apply discounts of 10--30\%. The holiday table includes US federal holidays and
+retail events such as Black Friday. A small share of days are stockouts: the
+recorded sale is censored to a fraction of true demand and a flag is stored.
+
+\section{Stockout Correction}
+Censored sales would otherwise dominate MAPE and mislead model selection. Before
+modelling, each stockout day is replaced with the median same-weekday sale from
+the previous four weeks, falling back to the previous week and then the prior
+median. Only earlier observations are used, so the correction is causal and
+does not leak future information.
+
+\section{Dataset Profile}
+\begin{table}[h]
+\centering
+\caption{Dataset profile.}
+\label{tab:dataset}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Property & Value \\
+\midrule
+('SKUs', '36') & ('SKUs', '36') \\
+('Departments', '12') & ('Departments', '12') \\
+('Daily records', '39,420') & ('Daily records', '39,420') \\
+('Date range', '2023-12-08 to 2026-12-06') & ('Date range', '2023-12-08 to 2026-12-06') \\
+('Calendar days', '1,095') & ('Calendar days', '1,095') \\
+('Promotion days', '15.72\textbackslash\{\}\textbackslash\{\}\%') & ('Promotion days', '15.72\\%') \\
+('Stockout-censored days', '397') & ('Stockout-censored days', '397') \\
+('Mean units per SKU-day', '97.94') & ('Mean units per SKU-day', '97.94') \\
+('Price range', '\textbackslash\{\}\textbackslash\{\}\$0.87 to \textbackslash\{\}\textbackslash\{\}\$14.06') & ('Price range', '\\$0.87 to \\$14.06') \\
+('Gross margin range', '25.3\textbackslash\{\}\textbackslash\{\}\% to 48.0\textbackslash\{\}\textbackslash\{\}\%') & ('Gross margin range', '25.3\\% to 48.0\\%') \\
+('Daily velocity range', '18 to 310 units') & ('Daily velocity range', '18 to 310 units') \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:dataset} shows the monthly sales volume and the contribution of
+each department. The catalog is intentionally heterogeneous: fast-moving bakery
+and beverage SKUs coexist with slow-moving pet and seasonal products.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/fig_dataset.png}
+\caption{Monthly units sold and historical units by department.}
+\label{fig:dataset}
+\end{figure}
+
+\section{Data Schema}
+The canonical table has one row per SKU per day with columns for date, product,
+sales, discount, price, temperature, holiday lift and stockout. The catalog
+stores the static attributes used by the inventory layer.
+
+\chapter{Methodology}
+\section{Feature Engineering}
+Every model receives calendar features: day of week, month, day of year, ISO
+week, weekend flag, sine and cosine of the day of year, and a holiday flag.
+Optional drivers---discount, price, temperature and holiday lift---are used only
+when present and varying. A constant or missing column is dropped rather than
+fed as a meaningless zero.
+
+\section{Candidate Models}
+\begin{itemize}[leftmargin=*]
+  \item \textbf{ARIMA (SARIMAX):} $(2,1,1)(1,0,1)[7]$ with discount as an
+        optional external regressor.
+  \item \textbf{Prophet:} trend, weekly seasonality, yearly seasonality when at
+        least two years of history exist, US holidays, and optional discount and
+        temperature regressors.
+  \item \textbf{XGBoost:} gradient-boosted regression trees over calendar and
+        available driver features.
+  \item \textbf{Random Forest:} an ensemble of decorrelated regression trees over
+        the same feature set.
+  \item \textbf{Naive lag-7:} same weekday from the previous week.
+\end{itemize}
+
+\section{Walk-Forward Validation}
+Three rolling-origin folds are created per SKU. Each fold trains on all data
+before the fold and tests on the next 28 days. The newest fold ends at the most
+recent observation. All models and the baseline use identical windows.
+
+\section{Evaluation Metrics}
+For actual demand $y_i$ and prediction $\hat{y}_i$:
+\begin{align}
+\mathrm{MAE} &= \frac{1}{n}\sum_{i=1}^{n}|y_i-\hat{y}_i|, \\
+\mathrm{RMSE} &= \sqrt{\frac{1}{n}\sum_{i=1}^{n}(y_i-\hat{y}_i)^2}, \\
+\mathrm{MAPE} &= \frac{100}{n}\sum_{i=1}^{n}\frac{|y_i-\hat{y}_i|}{\max(y_i,1)}.
+\end{align}
+The denominator guard keeps MAPE finite on zero-demand days.
+
+\section{Model Selection}
+For each SKU, the model with the lowest mean validation MAPE is selected. If
+average daily demand is below 5 units, MAPE is considered unreliable and RMSE is
+used instead. The selected model is refit on all history and produces the 28-day
+forecast. This decision is made independently for every SKU.
+
+\section{Forecast Uncertainty}
+The per-horizon error scale is estimated from the RMS residuals of the
+walk-forward folds at each forecast step. An isotonic regression enforces a
+non-decreasing scale, and an 80\% prediction interval is formed around the point
+forecast. The interval therefore widens where the model's backtest error widens.
+
+\chapter{Inventory Optimization}
+\section{Inputs}
+For each SKU the inventory layer receives the 28-day forecast, current stock,
+stock on order, supplier lead time, unit cost, shelf life and service level.
+
+\section{Safety Stock and Reorder Point}
+Let $\sigma_h$ be the error scale at horizon $h$ and $L$ the lead time. Safety
+stock is
+\begin{equation}
+SS = z\sqrt{\sum_{h=1}^{L}\sigma_h^2},
+\end{equation}
+where $z$ is the normal quantile for the target cycle service level (1.645 at
+95\%). The reorder point is
+\begin{equation}
+ROP = \sum_{h=1}^{L}\hat{y}_h + SS.
+\end{equation}
+
+\section{Cover and Order Quantity}
+Days of cover is found by walking through the daily forecast until cumulative
+demand exceeds current stock. The recommended order quantity covers the lead time
+plus one additional week, adds safety stock, subtracts stock and stock on order,
+and rounds up to the nearest ten units:
+\begin{equation}
+Q = \max\left(0,\ \left\lceil\frac{\sum_{h=1}^{L+7}\hat{y}_h + SS - (S + O)}{10}\right\rceil \times 10\right),
+\end{equation}
+where $S$ is stock and $O$ is stock on order.
+
+\section{Status and Risk}
+A SKU is \emph{Critical} when stock is below expected lead-time demand,
+\emph{Reorder} when the inventory position is below the reorder point,
+\emph{Overstock} when cover exceeds the SKU's maximum cover, and \emph{Healthy}
+otherwise. Stockout risk is \emph{High} when stock is below expected lead-time
+demand, \emph{Elevated} when it is below the upper forecast band, and \emph{Low}
+otherwise.
+
+\section{EOQ Reference}
+The classical Wilson formula is reported as a reference:
+\begin{equation}
+EOQ = \sqrt{\frac{2DS}{H}},
+\end{equation}
+where $D$ is annual demand, $S$ the cost per order and $H$ the annual holding
+cost per unit. It is not forced as the ordering rule.
+
+\chapter{System Design and Implementation}
+\section{Architecture}
+The system has four layers. A Python data and machine-learning layer generates
+the dataset, builds features, trains and evaluates models, and produces the
+dashboard payloads. A Flask API serves the latest persisted run and exposes the
+catalog and simulator. SQLite stores completed runs, forecasts and per-SKU
+metrics. A React frontend renders the store owner and analyst workspaces and
+proxies API requests through Vite.
+
+\section{Data Flow}
+The flow is: synthetic generator $\rightarrow$ stockout correction $\rightarrow$
+feature engineering $\rightarrow$ four models $\rightarrow$ walk-forward
+evaluation $\rightarrow$ per-SKU selection $\rightarrow$ 28-day forecast
+$\rightarrow$ inventory analysis $\rightarrow$ SQLite $\rightarrow$ Flask API
+$\rightarrow$ React dashboard.
+
+\section{API}
+\begin{table}[h]
+\centering
+\caption{Main API endpoints.}
+\label{tab:api}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Endpoint & Purpose \\
+\midrule
+\texttt{GET /api/status} & Training status and current run \\
+\texttt{GET /api/owner} & Store dashboard payload \\
+\texttt{GET /api/analyst} & Model workbench payload \\
+\texttt{GET /api/products} & Built-in and added products \\
+\texttt{POST /api/products} & Add a product to the catalog \\
+\texttt{DELETE /api/products/ID} & Remove an added product \\
+\texttt{POST /api/train} & Start a training run \\
+\texttt{POST /api/retrain} & Repeat the last run \\
+\texttt{GET /api/runs} & Training history \\
+\texttt{GET /api/monitoring} & Drift versus the previous run \\
+\texttt{GET /api/simulator/catalog} & SKUs available for simulation \\
+\texttt{POST /api/simulator/run} & Run a what-if scenario \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Frontend}
+The application has two workspaces. The Store Owner page shows inventory KPIs,
+a demand forecast chart, priority actions, a searchable product catalog and
+per-product reorder details. The Analyst page shows the method summary, model
+leaderboard, selected model per product, validation detail and run monitoring.
+A what-if simulator supports demand, stock and supplier scenarios. Screenshots
+of the owner and analyst views are shown in the appendix.
+
+\chapter{Results and Discussion}
+\section{Overall Performance}
+The final run selected a model for every SKU. The mean validation MAPE of the
+selected models was 14.47\% against 29.24\% for the naive
+baseline, an improvement of 14.77 percentage points
+(50.5\% lower error). The best individual SKU was
+Fresh Milk 1L at 7.03\% MAPE; the weakest was Clumping Cat Litter 10L at
+23.55\%.
+
+\begin{table}[h]
+\centering
+\caption{Model leaderboard across all SKUs.}
+\label{tab:leaderboard}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Model & Mean MAPE (\%) & Mean RMSE & Wins \\
+\midrule
+Random Forest & 14.88 & 17.2 & 13 \\
+XGBoost & 15.51 & 17.0 & 6 \\
+Prophet & 15.78 & 16.5 & 7 \\
+ARIMA & 17.04 & 17.6 & 10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig_leaderboard.png}
+\caption{Mean validation MAPE by model, with the naive baseline.}
+\label{fig:leaderboard}
+\end{figure}
+
+\section{Model Assignment}
+The selected-model distribution is shown in Table~\ref{tab:usage} and
+Figure~\ref{fig:wins}. Random Forest dominates the noisy and highly seasonal
+SKUs; ARIMA wins smooth, weekly-cyclic products; Prophet wins products with
+trend and calendar seasonality; XGBoost wins products where promotions, price or
+weather interact non-linearly.
+
+\begin{table}[h]
+\centering
+\caption{Model usage and the SKUs selected for each model.}
+\label{tab:usage}
+\footnotesize
+\begin{tabular}{@{}lr r p{7.4cm}@{}}
+\toprule
+Model & Wins & Avg MAPE (\%) & Selected products \\
+\midrule
+ARIMA & 10 & 14.51 & Fresh Milk 1L, Sliced Bread, Whole Wheat Bagels 6 Pack, Extra Virgin Olive Oil 750ml, Laundry Detergent 2L, Paper Towels 6 Roll Pack, Dish Soap 500ml, Shampoo 400ml, Bar Soap 4 Pack, Dry Dog Food 3kg \\
+Prophet & 7 & 14.15 & Gala Apples 1kg, Chicken Breast 1kg, Atlantic Salmon Fillet 250g, Frozen Margherita Pizza, Orange Juice 1L, Pasta 500g, Cat Food Pouches 12 Pack \\
+Random Forest & 13 & 13.89 & Greek Yogurt 500g, Free Range Eggs 12 Pack, Butter Croissants 4 Pack, Ice Cream Tub 1L, Frozen Garden Peas 1kg, Soft Drink 2L, Ground Coffee 250g, Milk Chocolate Bar 100g, Salted Peanuts 300g, Basmati Rice 5kg, Toothpaste 100ml, Festive Sweets Box, Hot Cross Buns 6 Pack \\
+XGBoost & 6 & 16.02 & Bananas 1kg, Fresh Baby Spinach 250g, Lean Ground Beef 500g, Potato Chips 150g, Clumping Cat Litter 10L, Sparkling Cider 750ml \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig_wins.png}
+\caption{Number of SKUs where each model was selected.}
+\label{fig:wins}
+\end{figure}
+
+\section{Per-SKU Results}
+Table~\ref{tab:sku} lists the selected model and validation metrics for every
+SKU. The improvement column is the naive-baseline MAPE minus the selected-model
+MAPE, so positive values mean the model beat the baseline.
+
+{\footnotesize
+\begin{longtable}{@{}p{3.2cm} p{1.8cm} p{2.0cm} r r r r r@{}}
+\caption{Per-SKU model selection and validation metrics.}
+\label{tab:sku}\\
+\toprule
+Product & Department & Model & MAPE & Naive & $\Delta$ & RMSE & $R^2$ \\
+\midrule
+\endfirsthead
+\toprule
+Product & Department & Model & MAPE & Naive & $\Delta$ & RMSE & $R^2$ \\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+Basmati Rice 5kg & Staples & Random Forest & 9.36 & 15.11 & +5.75 & 12.9 & 0.576 \\
+Soft Drink 2L & Beverages & Random Forest & 10.02 & 44.19 & +34.17 & 48.4 & 0.727 \\
+Free Range Eggs 12 Pack & Dairy & Random Forest & 10.08 & 16.49 & +6.41 & 21.5 & 0.319 \\
+Milk Chocolate Bar 100g & Snacks & Random Forest & 11.51 & 17.47 & +5.96 & 27.7 & 0.603 \\
+Toothpaste 100ml & Personal Care & Random Forest & 12.64 & 24.75 & +12.11 & 9.9 & 0.382 \\
+Butter Croissants 4 Pack & Bakery & Random Forest & 13.17 & 28.04 & +14.87 & 13.6 & 0.465 \\
+Ice Cream Tub 1L & Frozen & Random Forest & 13.85 & 28.32 & +14.47 & 15.2 & 0.435 \\
+Greek Yogurt 500g & Dairy & Random Forest & 13.92 & 27.09 & +13.17 & 18.7 & 0.335 \\
+Frozen Garden Peas 1kg & Frozen & Random Forest & 14.17 & 21.14 & +6.97 & 13.8 & 0.464 \\
+Salted Peanuts 300g & Snacks & Random Forest & 14.67 & 29.93 & +15.26 & 11.5 & 0.545 \\
+Ground Coffee 250g & Beverages & Random Forest & 17.48 & 36.09 & +18.61 & 12.7 & 0.638 \\
+Festive Sweets Box & Seasonal & Random Forest & 18.41 & 59.52 & +41.11 & 15.3 & 0.783 \\
+Hot Cross Buns 6 Pack & Seasonal & Random Forest & 21.30 & 52.01 & +30.71 & 10.1 & 0.621 \\
+Fresh Milk 1L & Dairy & ARIMA & 7.03 & 10.56 & +3.53 & 23.4 & 0.554 \\
+Sliced Bread & Bakery & ARIMA & 9.06 & 16.50 & +7.44 & 43.3 & 0.634 \\
+Whole Wheat Bagels 6 Pack & Bakery & ARIMA & 12.80 & 24.13 & +11.33 & 9.7 & 0.487 \\
+Paper Towels 6 Roll Pack & Household & ARIMA & 13.54 & 27.62 & +14.08 & 8.5 & 0.576 \\
+Dish Soap 500ml & Household & ARIMA & 15.42 & 29.16 & +13.74 & 10.0 & 0.473 \\
+Extra Virgin Olive Oil 750ml & Staples & ARIMA & 15.46 & 22.34 & +6.88 & 9.1 & 0.241 \\
+Dry Dog Food 3kg & Pet & ARIMA & 16.56 & 31.76 & +15.20 & 6.3 & 0.419 \\
+Bar Soap 4 Pack & Personal Care & ARIMA & 16.62 & 29.36 & +12.74 & 7.0 & 0.347 \\
+Shampoo 400ml & Personal Care & ARIMA & 17.62 & 34.36 & +16.74 & 8.7 & 0.398 \\
+Laundry Detergent 2L & Household & ARIMA & 20.96 & 43.46 & +22.50 & 10.0 & 0.403 \\
+Gala Apples 1kg & Produce & Prophet & 9.55 & 20.61 & +11.06 & 14.9 & 0.698 \\
+Pasta 500g & Staples & Prophet & 12.49 & 26.64 & +14.15 & 13.5 & 0.523 \\
+Orange Juice 1L & Beverages & Prophet & 14.11 & 28.75 & +14.64 & 19.0 & 0.610 \\
+Chicken Breast 1kg & Meat \& Seafood & Prophet & 14.22 & 25.40 & +11.18 & 16.9 & 0.442 \\
+Cat Food Pouches 12 Pack & Pet & Prophet & 14.67 & 32.59 & +17.92 & 9.1 & 0.433 \\
+Frozen Margherita Pizza & Frozen & Prophet & 14.92 & 38.04 & +23.12 & 14.8 & 0.647 \\
+Atlantic Salmon Fillet 250g & Meat \& Seafood & Prophet & 19.07 & 28.58 & +9.51 & 10.2 & 0.194 \\
+Potato Chips 150g & Snacks & XGBoost & 9.71 & 31.32 & +21.61 & 40.5 & 0.788 \\
+Bananas 1kg & Produce & XGBoost & 10.74 & 15.23 & +4.49 & 30.9 & 0.505 \\
+Lean Ground Beef 500g & Meat \& Seafood & XGBoost & 15.27 & 31.30 & +16.03 & 12.3 & 0.563 \\
+Fresh Baby Spinach 250g & Produce & XGBoost & 16.68 & 25.03 & +8.35 & 13.8 & 0.199 \\
+Sparkling Cider 750ml & Seasonal & XGBoost & 20.19 & 46.69 & +26.50 & 7.9 & 0.553 \\
+Clumping Cat Litter 10L & Pet & XGBoost & 23.55 & 32.98 & +9.43 & 5.6 & -0.085 \\
+\end{longtable}
+}
+
+\section{Forecast Example}
+Figure~\ref{fig:forecast} shows the recent sales and 28-day forecast for milk,
+the strongest SKU. The shaded region is the 80\% prediction interval estimated
+from backtest residuals.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/fig_forecast.png}
+\caption{Milk: recent actual sales and the 28-day forecast with an 80\% interval.}
+\label{fig:forecast}
+\end{figure}
+
+\section{Store Snapshot}
+\begin{table}[h]
+\centering
+\caption{Store snapshot from the final run.}
+\label{tab:kpi}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Metric & Value \\
+\midrule
+Products tracked & 36 \\
+Critical stock & 7 \\
+Reorder & 0 \\
+Overstock & 2 \\
+Healthy & 27 \\
+Low-stock risk & 7 \\
+Recommended order units & 6,730 \\
+Estimated order cost & \$16,425 \\
+Inventory value & \$70,601 \\
+28-day demand & 97,972 units \\
+28-day sales value & \$370,077 \\
+Revenue at risk & \$1,298 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+The results show that model suitability varies by SKU. Fast, smooth sellers such
+as milk and bread are well served by ARIMA, while seasonal products benefit from
+Prophet and noisy or promotion-driven products benefit from tree ensembles. The
+naive baseline is substantially worse overall, which justifies the additional
+modelling effort.
+
+The weakest SKU is the low-volume cat litter series, where $R^2$ is slightly
+negative even though MAPE is better than the naive baseline. Low-volume,
+intermittent demand is a known difficulty: percentage errors are unstable and
+the series contains little signal. This is an honest limitation rather than a
+failure of the pipeline.
+
+\section{Limitations}
+The dataset is synthetic; results demonstrate the method, not a real store. The
+forecast horizon is fixed at 28 days and the evaluation uses three folds. MAPE is
+unstable when demand is near zero, which is why the pipeline falls back to RMSE
+for very low-demand SKUs. The inventory layer assumes a single supplier lead time
+per SKU and does not model order batching, shelf-space limits or supplier
+reliability.
+
+\chapter{Conclusion and Future Work}
+\section{Conclusion}
+The project demonstrates a complete, reproducible path from daily sales to a
+demand forecast and an inventory recommendation. It compares four forecasting
+families per SKU, validates them with walk-forward windows, selects the best
+model from measured error, and converts the forecast into safety stock, reorder
+points, cover and order quantities. The web application makes the results
+accessible to both a store owner and an analyst.
+
+\section{Future Work}
+Future work includes integrating real store data, extending to multiple stores
+and hierarchical forecasting, adding probabilistic and intermittent-demand
+models, incorporating supplier reliability and order constraints, automating
+retraining and alerts, and adding production authentication and deployment
+monitoring.
+
+\appendix
+\chapter{SKU Catalog}
+{\scriptsize
+\begin{longtable}{@{}l p{3.4cm} p{2.0cm} r r r r r r@{}}
+\caption{The 36-SKU synthetic catalog.}
+\label{tab:catalog}\\
+\toprule
+ID & Name & Department & Base/day & Price & Cost & Margin & Lead & Shelf \\
+\midrule
+\endfirsthead
+\toprule
+ID & Name & Department & Base/day & Price & Cost & Margin & Lead & Shelf \\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+milk & Fresh Milk 1L & Dairy & 240 & \$1.20 & \$0.85 & 29.2\% & 2 & 5 \\
+yogurt & Greek Yogurt 500g & Dairy & 82 & \$3.60 & \$2.20 & 38.9\% & 3 & 21 \\
+eggs & Free Range Eggs 12 Pack & Dairy & 125 & \$4.20 & \$2.75 & 34.5\% & 2 & 28 \\
+bread & Sliced Bread & Bakery & 310 & \$1.80 & \$1.05 & 41.7\% & 1 & 3 \\
+croissants & Butter Croissants 4 Pack & Bakery & 65 & \$3.20 & \$1.80 & 43.8\% & 1 & 4 \\
+bagels & Whole Wheat Bagels 6 Pack & Bakery & 48 & \$2.90 & \$1.60 & 44.8\% & 2 & 7 \\
+apples & Gala Apples 1kg & Produce & 105 & \$3.40 & \$2.00 & 41.2\% & 2 & 18 \\
+bananas & Bananas 1kg & Produce & 190 & \$1.30 & \$0.70 & 46.2\% & 2 & 7 \\
+spinach & Fresh Baby Spinach 250g & Produce & 55 & \$3.20 & \$1.80 & 43.8\% & 1 & 4 \\
+chicken & Chicken Breast 1kg & Meat \& Seafood & 74 & \$8.90 & \$6.10 & 31.5\% & 2 & 5 \\
+beef & Lean Ground Beef 500g & Meat \& Seafood & 52 & \$7.50 & \$5.20 & 30.7\% & 3 & 5 \\
+salmon & Atlantic Salmon Fillet 250g & Meat \& Seafood & 34 & \$12.50 & \$8.80 & 29.6\% & 3 & 3 \\
+icecream & Ice Cream Tub 1L & Frozen & 70 & \$4.80 & \$3.00 & 37.5\% & 3 & 180 \\
+peas & Frozen Garden Peas 1kg & Frozen & 60 & \$2.40 & \$1.30 & 45.8\% & 4 & 365 \\
+pizza & Frozen Margherita Pizza & Frozen & 55 & \$5.50 & \$3.40 & 38.2\% & 3 & 270 \\
+soda & Soft Drink 2L & Beverages & 180 & \$2.10 & \$1.30 & 38.1\% & 3 & 270 \\
+oj & Orange Juice 1L & Beverages & 90 & \$3.50 & \$2.10 & 40.0\% & 2 & 10 \\
+coffee & Ground Coffee 250g & Beverages & 46 & \$6.80 & \$4.20 & 38.2\% & 5 & 270 \\
+chips & Potato Chips 150g & Snacks & 210 & \$1.90 & \$1.10 & 42.1\% & 3 & 120 \\
+chocolate & Milk Chocolate Bar 100g & Snacks & 140 & \$1.60 & \$0.90 & 43.8\% & 4 & 180 \\
+peanuts & Salted Peanuts 300g & Snacks & 45 & \$3.10 & \$1.80 & 41.9\% & 5 & 270 \\
+rice & Basmati Rice 5kg & Staples & 95 & \$9.50 & \$7.10 & 25.3\% & 4 & 365 \\
+pasta & Pasta 500g & Staples & 68 & \$1.70 & \$0.95 & 44.1\% & 4 & 365 \\
+oliveoil & Extra Virgin Olive Oil 750ml & Staples & 40 & \$8.90 & \$6.20 & 30.3\% & 6 & 540 \\
+detergent & Laundry Detergent 2L & Household & 31 & \$8.50 & \$5.60 & 34.1\% & 7 & 730 \\
+papertowels & Paper Towels 6 Roll Pack & Household & 39 & \$5.20 & \$3.10 & 40.4\% & 5 & 730 \\
+dishsoap & Dish Soap 500ml & Household & 44 & \$2.70 & \$1.50 & 44.4\% & 4 & 540 \\
+toothpaste & Toothpaste 100ml & Personal Care & 48 & \$3.90 & \$2.20 & 43.6\% & 5 & 730 \\
+shampoo & Shampoo 400ml & Personal Care & 36 & \$5.50 & \$3.20 & 41.8\% & 6 & 730 \\
+soap & Bar Soap 4 Pack & Personal Care & 30 & \$2.40 & \$1.30 & 45.8\% & 5 & 730 \\
+dogfood & Dry Dog Food 3kg & Pet & 26 & \$12.90 & \$9.10 & 29.5\% & 7 & 365 \\
+catpouches & Cat Food Pouches 12 Pack & Pet & 40 & \$8.50 & \$5.90 & 30.6\% & 6 & 270 \\
+catlitter & Clumping Cat Litter 10L & Pet & 18 & \$7.50 & \$4.80 & 36.0\% & 8 & 730 \\
+sweets & Festive Sweets Box & Seasonal & 38 & \$12.00 & \$7.50 & 37.5\% & 5 & 60 \\
+hotcross & Hot Cross Buns 6 Pack & Seasonal & 30 & \$2.50 & \$1.30 & 48.0\% & 2 & 7 \\
+cider & Sparkling Cider 750ml & Seasonal & 22 & \$6.90 & \$4.30 & 37.7\% & 5 & 270 \\
+\end{longtable}
+}
+
+\chapter{Reproduction}
+The project is organised into a backend, a frontend and a dataset folder. The
+backend is trained with \texttt{python train.py}; the API starts with
+\texttt{python app.py}; the frontend starts with \texttt{npm run dev}. The
+dataset can be rebuilt with \texttt{python build\_dataset.py} and the result
+table with \texttt{python export\_results.py}. The saved run used for this
+report is \texttt{20261207T124556Z-8c30c99d} and took 378.5 seconds to train.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/ui-owner.png}
+\caption{Store owner dashboard.}
+\label{fig:owner}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{figures/ui-analyst.png}
+\caption{Model workbench.}
+\label{fig:analyst}
+\end{figure}
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

@@ -86,15 +86,64 @@ def validate_sales(df, product_ids=None):
     return dict(ok=ok, issues=issues, summary=summary)
 
 
-def load_synthetic(seed=SEED):
-    """Existing generator; adds stockout and category columns."""
-    df, end, hol = generate(seed)
+def correct_stockouts(df):
+    """Repair stockout-censored sales using only information from earlier days.
+
+    On a stockout day the shelf was empty, so the recorded sale is much lower
+    than true demand. Feeding those zeros into training and MAPE makes a good
+    model look broken (e.g. one zero day can add hundreds of MAPE points). This
+    replaces each censored value with the median same-weekday sale over the
+    previous four weeks (falling back to the previous week, then the prior
+    median). Only past rows are read, so no future information leaks.
+    """
+    if "stockout" not in df.columns or not bool((df["stockout"] == 1).any()):
+        return df
+    out = df.copy()
+    for _, group in out.groupby("product", sort=False):
+        ordered = group.sort_values("date")
+        idx = ordered.index
+        dates = ordered["date"].to_numpy()
+        weekday = ordered["date"].dt.dayofweek.to_numpy()
+        flag = ordered["stockout"].fillna(0).astype(int).to_numpy()
+        sales = ordered["sales"].astype(float).to_numpy(copy=True)
+
+        def _prior_median(pos, days):
+            window = ((dates < dates[pos]) & (dates >= dates[pos] - np.timedelta64(days, "D"))
+                      & (weekday == weekday[pos]) & (flag == 0))
+            values = sales[window]
+            values = values[np.isfinite(values)]
+            return float(np.median(values)) if len(values) else None
+
+        for pos in range(len(ordered)):
+            if flag[pos] != 1:
+                continue
+            estimate = _prior_median(pos, 28)
+            if estimate is None:
+                estimate = _prior_median(pos, 7)
+            if estimate is None:
+                prior = sales[:pos][flag[:pos] == 0]
+                prior = prior[np.isfinite(prior)]
+                estimate = float(np.median(prior)) if len(prior) else None
+            if estimate is not None:
+                sales[pos] = estimate
+        out.loc[idx, "sales"] = sales
+    return out
+
+
+def load_synthetic(seed=SEED, products=None):
+    """Existing generator; adds stockout and category columns.
+
+    `products` defaults to the built-in catalog and may include owner-added SKUs.
+    Stockout-censored sales are repaired before the data reaches the models.
+    """
+    products = products or PRODUCTS
+    df, end, hol = generate(seed, products=products)
     if "stockout" not in df.columns:
         df = df.assign(stockout=0)
     if "category" not in df.columns:
-        categories = {p["id"]: p["category"] for p in PRODUCTS}
+        categories = {p["id"]: p.get("category", "Unknown") for p in products}
         df = df.assign(category=df["product"].map(categories).fillna("Unknown"))
-    return df, end, hol
+    return correct_stockouts(df), end, hol
 
 
 def _coerce_csv(raw):
@@ -151,16 +200,17 @@ def load_csv(path, seed=SEED):
     if has_category:
         combined["category"] = combined["category"].fillna("Unknown")
         columns = columns + ["category"]
-    return combined[columns], end, hol
+    return correct_stockouts(combined[columns]), end, hol
 
 
-def load_data(source=None, seed=SEED):
+def load_data(source=None, seed=SEED, products=None):
     """Return (df, end, hol) for a data source.
 
     source=None -> synthetic generator; source="<path>.csv" -> real CSV.
+    `products` is used by the synthetic generator (built-in + owner-added SKUs).
     """
     if source is None or (isinstance(source, str) and source.lower() == "synthetic"):
-        return load_synthetic(seed)
+        return load_synthetic(seed, products=products)
     if isinstance(source, (str, os.PathLike)) and str(source).lower().endswith(".csv"):
         return load_csv(str(source), seed=seed)
     raise ValueError(f"Unsupported data source {source!r}; use None (synthetic) or a .csv path")

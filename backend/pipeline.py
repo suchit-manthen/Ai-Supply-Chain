@@ -13,10 +13,11 @@ from datetime import datetime, timezone
 
 from data import PRODUCTS
 from config import (HORIZON, HOLDOUT, N_FOLDS, MIN_TRAIN_DAYS, SEED, SERVICE_LEVEL,
-                    SELECTION_METRIC, SELECTION_FALLBACK_METRIC, LOW_DEMAND_THRESHOLD, UPLOAD_MIN_TRAIN_DAYS)
+                    SELECTION_METRIC, SELECTION_FALLBACK_METRIC, LOW_DEMAND_THRESHOLD)
 from datasource import load_data, validate_sales, catalog_ids
 from selection import select_and_forecast
 from views import owner_view, analyst_view
+import catalog
 import db
 
 
@@ -45,17 +46,20 @@ def train(progress_cb=None, path=None, source=None, seed=SEED, policy=None,
     policy      : inventory overrides (service_level, z, ordering_cost, holding_rate)
     """
     strict_catalog = products is None
-    products = products or PRODUCTS
+    if products is None:
+        # Synthetic demo runs include any owner-added products; CSV runs map onto
+        # the fixed built-in catalog because inventory metadata comes from it.
+        products = catalog.all_products() if source is None else PRODUCTS
     data_source = data_source or ("synthetic" if source is None else "uploaded")
     if min_train is None:
-        min_train = MIN_TRAIN_DAYS if data_source == "synthetic" else UPLOAD_MIN_TRAIN_DAYS
+        min_train = MIN_TRAIN_DAYS
 
     db.init_db(path)
     started = time.time()
     created_at = datetime.now(timezone.utc).isoformat()
     run_id = db.new_run_id()
 
-    df, end, hol = load_data(source, seed=seed)
+    df, end, hol = load_data(source, seed=seed, products=products)
     hist_df = df[df.date <= end].reset_index(drop=True)
     fut_df = df[df.date > end].reset_index(drop=True)
 

@@ -1,0 +1,37 @@
+id,name,category,base_daily_demand,unit_price,unit_cost,margin_pct,supplier_lead_days,shelf_life_days,target_days_cover,max_cover_days
+milk,Fresh Milk 1L,Dairy,240,1.2,0.85,29.2,2,5,1.6,6
+yogurt,Greek Yogurt 500g,Dairy,82,3.6,2.2,38.9,3,21,2.3,12
+eggs,Free Range Eggs 12 Pack,Dairy,125,4.2,2.75,34.5,2,28,4.5,18
+bread,Sliced Bread,Bakery,310,1.8,1.05,41.7,1,3,3.8,3
+croissants,Butter Croissants 4 Pack,Bakery,65,3.2,1.8,43.8,1,4,2.0,4
+bagels,Whole Wheat Bagels 6 Pack,Bakery,48,2.9,1.6,44.8,2,7,5.0,7
+apples,Gala Apples 1kg,Produce,105,3.4,2.0,41.2,2,18,3.2,12
+bananas,Bananas 1kg,Produce,190,1.3,0.7,46.2,2,7,2.5,7
+spinach,Fresh Baby Spinach 250g,Produce,55,3.2,1.8,43.8,1,4,1.2,4
+chicken,Chicken Breast 1kg,Meat & Seafood,74,8.9,6.1,31.5,2,5,1.4,4
+beef,Lean Ground Beef 500g,Meat & Seafood,52,7.5,5.2,30.7,3,5,1.6,4
+salmon,Atlantic Salmon Fillet 250g,Meat & Seafood,34,12.5,8.8,29.6,3,3,1.3,3
+icecream,Ice Cream Tub 1L,Frozen,70,4.8,3.0,37.5,3,180,2.0,14
+peas,Frozen Garden Peas 1kg,Frozen,60,2.4,1.3,45.8,4,365,8.0,30
+pizza,Frozen Margherita Pizza,Frozen,55,5.5,3.4,38.2,3,270,5.0,14
+soda,Soft Drink 2L,Beverages,180,2.1,1.3,38.1,3,270,2.4,14
+oj,Orange Juice 1L,Beverages,90,3.5,2.1,40.0,2,10,1.8,10
+coffee,Ground Coffee 250g,Beverages,46,6.8,4.2,38.2,5,270,8.0,30
+chips,Potato Chips 150g,Snacks,210,1.9,1.1,42.1,3,120,13.0,12
+chocolate,Milk Chocolate Bar 100g,Snacks,140,1.6,0.9,43.8,4,180,10.0,18
+peanuts,Salted Peanuts 300g,Snacks,45,3.1,1.8,41.9,5,270,12.0,30
+rice,Basmati Rice 5kg,Staples,95,9.5,7.1,25.3,4,365,9.0,30
+pasta,Pasta 500g,Staples,68,1.7,0.95,44.1,4,365,12.0,35
+oliveoil,Extra Virgin Olive Oil 750ml,Staples,40,8.9,6.2,30.3,6,540,15.0,45
+detergent,Laundry Detergent 2L,Household,31,8.5,5.6,34.1,7,730,18.0,60
+papertowels,Paper Towels 6 Roll Pack,Household,39,5.2,3.1,40.4,5,730,9.0,40
+dishsoap,Dish Soap 500ml,Household,44,2.7,1.5,44.4,4,540,10.0,40
+toothpaste,Toothpaste 100ml,Personal Care,48,3.9,2.2,43.6,5,730,14.0,45
+shampoo,Shampoo 400ml,Personal Care,36,5.5,3.2,41.8,6,730,12.0,45
+soap,Bar Soap 4 Pack,Personal Care,30,2.4,1.3,45.8,5,730,16.0,50
+dogfood,Dry Dog Food 3kg,Pet,26,12.9,9.1,29.5,7,365,15.0,45
+catpouches,Cat Food Pouches 12 Pack,Pet,40,8.5,5.9,30.6,6,270,9.0,30
+catlitter,Clumping Cat Litter 10L,Pet,18,7.5,4.8,36.0,8,730,20.0,60
+sweets,Festive Sweets Box,Seasonal,38,12.0,7.5,37.5,5,60,20.0,35
+hotcross,Hot Cross Buns 6 Pack,Seasonal,30,2.5,1.3,48.0,2,7,4.0,7
+cider,Sparkling Cider 750ml,Seasonal,22,6.9,4.3,37.7,5,270,8.0,30

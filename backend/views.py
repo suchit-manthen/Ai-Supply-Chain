@@ -6,6 +6,7 @@ catalog but can be any list of SKU specs (e.g. discovered from an uploaded CSV).
 These functions have no side effects and no Flask dependency.
 """
 import numpy as np
+import pandas as pd
 
 from data import PRODUCTS
 from config import (HORIZON, HOLDOUT, N_FOLDS, SELECTION_METRIC, SELECTION_FALLBACK_METRIC,
@@ -32,7 +33,20 @@ def owner_view(res, hist, end, policy=None, products=None, data_source="syntheti
         fc = np.array([x["pred"] for x in r["forecast"]])
         fc_hi = np.array([x["upper_bound"] for x in r["forecast"]])
         scale = r["uncertainty"]["error_scale"]
-        recent = hist[hist["product"] == p["id"]].sales.iloc[-14:].mean()
+        prod_hist = hist[hist["product"] == p["id"]].sort_values("date")
+        recent = prod_hist.sales.iloc[-14:].mean()
+        # Explainability fields used by the store dashboard.
+        hist_28 = prod_hist.sales.iloc[-28:].astype(float)
+        avg_hist = float(hist_28.mean()) if len(hist_28) else 0.0
+        fc_mean = float(fc.mean()) if len(fc) else 0.0
+        trend_pct = round((fc_mean / avg_hist - 1) * 100, 1) if avg_hist > 0 else 0.0
+        fc_dates = pd.to_datetime([x["date"] for x in r["forecast"]])
+        weekday_forecast = [round(float(fc[fc_dates.dayofweek == d].mean()), 1)
+                            if bool((fc_dates.dayofweek == d).any()) else 0 for d in range(7)]
+        tail_hist = prod_hist.tail(28)
+        wd_hist = pd.to_datetime(tail_hist["date"]).dt.dayofweek
+        weekday_history = [round(float(tail_hist.loc[wd_hist == d, "sales"].mean()), 1)
+                           if bool((wd_hist == d).any()) else 0 for d in range(7)]
         if p.get("stock") is not None:
             stock = int(round(float(p["stock"])))
         else:
@@ -63,23 +77,42 @@ def owner_view(res, hist, end, policy=None, products=None, data_source="syntheti
                           inventory_position=pos, observed_recent=int(round(recent)), eoq=eoq_units,
                           safety=int(ss), rop=int(rop), order_qty=qty, order_cost=round(qty * cost, 2), status=status, message=msg,
                           lost_revenue=round(max(0, dem_L - stock) * price, 2), excess=excess if status == "Overstock" else 0,
-                          mape=r["metrics"]["mape"], series=r["history"][-35:] and
-                          [dict(date=x["date"], actual=x["actual"]) for x in r["history"][-35:]] +
+                          avg_daily=round(fc_mean, 1), avg_daily_history=round(avg_hist, 1), trend_pct=trend_pct,
+                          confidence=round(max(0.0, 100 - r["metrics"]["mape"]), 1),
+                          baseline_mape=r["metrics"]["naive_mape"], reorder_in_days=max(0, int(round(cover - L))),
+                          stock_value=round(stock * cost, 2), forecast_value_28=round(float(fc.sum()) * price, 2),
+                          weekday_forecast=weekday_forecast, weekday_history=weekday_history,
+                          history_days=int(len(prod_hist)),
+                          mape=r["metrics"]["mape"], series=
+                          [dict(date=x["date"], actual=x["actual"]) for x in r["history"][-60:]] +
                           [dict(date=x["date"], pred=x["pred"], lo=x["lo"], hi=x["hi"], horizon=x["horizon"]) for x in r["forecast"]]))
         for x in r["history"][-35:]: tot_hist[x["date"]] = tot_hist.get(x["date"], 0) + x["actual"]
         for x in r["forecast"]: tot_fc[x["date"]] = tot_fc.get(x["date"], 0) + x["pred"]
     order = {"Critical": 0, "Reorder": 1, "Overstock": 2, "Healthy": 3}
     items.sort(key=lambda i: order[i["status"]])
     rev = sum(i["forecast_7"] * i["price"] for i in items)
+    cat_map = {}
+    for item in items:
+        bucket = cat_map.setdefault(item["category"], dict(category=item["category"], products=0, units_28=0, stock=0, value=0.0))
+        bucket["products"] += 1
+        bucket["units_28"] += item["forecast_28"]
+        bucket["stock"] += item["stock"]
+        bucket["value"] = round(bucket["value"] + item["stock_value"], 2)
+    categories = sorted(cat_map.values(), key=lambda c: -c["units_28"])
     return dict(
         as_of=str(end.date()), horizon=HORIZON, data_source=data_source, skus=len(products),
         service_level=service_level, safety_stock_z=z,
         inventory_policy=dict(service_level=service_level, safety_stock_z=z, ordering_cost=ordering_cost, holding_rate=holding_rate),
         kpis=dict(critical=sum(i["status"] == "Critical" for i in items), reorder=sum(i["status"] == "Reorder" for i in items),
                   overstock=sum(i["status"] == "Overstock" for i in items), healthy=sum(i["status"] == "Healthy" for i in items),
+                  low_risk=sum(i["stockout_risk"] in ("High", "Elevated") for i in items),
+                  products=len(items),
                   order_units=sum(i["order_qty"] for i in items), order_cost=round(sum(i["order_cost"] for i in items)),
                   revenue_7=round(rev), revenue_at_risk=round(sum(i["lost_revenue"] for i in items)),
+                  inventory_value=round(sum(i["stock_value"] for i in items), 2),
+                  revenue_28=round(sum(i["forecast_value_28"] for i in items)),
                   units_28=sum(i["forecast_28"] for i in items)),
+        categories=categories,
         items=items,
         total=[dict(date=d, actual=v) for d, v in sorted(tot_hist.items())] + [dict(date=d, pred=round(v)) for d, v in sorted(tot_fc.items())])
 
@@ -126,11 +159,32 @@ def analyst_view(res, hist, end, hol, data_quality=None, products=None, data_sou
     if "category" in hist.columns:
         totals = hist.groupby("category").sales.sum().sort_values(ascending=False)
         categories = [dict(category=str(k), units=int(v)) for k, v in totals.items()]
+    selected_avg = round(float(np.mean([s["selection_score"] for s in skus])), 2) if skus else 0.0
+    baseline_avg = round(float(np.mean([s["baseline_score"] for s in skus])), 2) if skus else 0.0
+    best_model = max(win_counts, key=win_counts.get) if win_counts else None
+    summary = dict(
+        n_skus=len(products), selected_avg_mape=selected_avg, naive_avg_mape=baseline_avg,
+        improvement=round(baseline_avg - selected_avg, 2),
+        improvement_pct=round((baseline_avg - selected_avg) / baseline_avg * 100, 1) if baseline_avg else 0.0,
+        best_model=best_model, best_model_wins=win_counts.get(best_model, 0),
+        models_compared=len(ALL_MODELS), n_folds=folds_count, horizon=HORIZON,
+    )
+    method = dict(
+        name="Walk-forward validation",
+        metric=SELECTION_METRIC.upper(),
+        baseline="Same day last week (lag-7)",
+        text=("Every product is trained on its own past and tested on the next 28 days, repeated "
+              "across rolling windows. All four models are scored on identical windows and the one "
+              "with the lowest mean validation error is selected - never assumed in advance."),
+    )
+    span_days = int((hist.date.max() - hist.date.min()).days)
     return dict(selection=dict(metric=SELECTION_METRIC, fallback=SELECTION_FALLBACK_METRIC,
                                low_demand_threshold=LOW_DEMAND_THRESHOLD, n_folds=folds_count),
                 algorithms=algorithms, leaderboard=leaderboard, win_counts=win_counts, skus=skus,
+                summary=summary, method=method,
                 data_quality=data_quality or {}, data_source=data_source, holdout=HOLDOUT, horizon=HORIZON,
                 dataset=dict(rows=int(len(hist)), skus=len(products), start=str(hist.date.min().date()), end=str(end.date()),
+                             date_span_days=span_days,
                              data_source=data_source, features=features, optional_features=exog_used,
                              categories=categories,
                              sample=hist.tail(8).assign(date=lambda d: d.date.dt.strftime("%Y-%m-%d")).round(2).to_dict("records"),
