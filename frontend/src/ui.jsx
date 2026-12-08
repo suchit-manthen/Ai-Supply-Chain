@@ -105,6 +105,19 @@ const ICONS = {
     <path d="M6 12h12" />
     <path d="M10 19h4" />
   </>,
+  upload: <>
+    <path d="M12 15V4" />
+    <path d="m7 9 5-5 5 5" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </>,
+  download: <>
+    <path d="M12 4v11" />
+    <path d="m7 11 5 5 5-5" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </>,
+  check: <>
+    <path d="m5 12 5 5L20 7" />
+  </>,
 }
 
 export function Icon({ name, size = 18, className = '' }) {

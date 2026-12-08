@@ -39,6 +39,18 @@ CREATE TABLE IF NOT EXISTS sku_results (
     FOREIGN KEY (run_id) REFERENCES runs(run_id)
 );
 CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_at DESC);
+CREATE TABLE IF NOT EXISTS overrides (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       TEXT,
+    sku_id       TEXT NOT NULL,
+    original_qty REAL NOT NULL,
+    revised_qty  REAL NOT NULL,
+    decision     TEXT NOT NULL,
+    reason       TEXT,
+    user_role    TEXT DEFAULT 'owner',
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_overrides_sku ON overrides(sku_id, created_at DESC);
 """
 
 
@@ -183,5 +195,46 @@ def run_summaries(limit=20, path=None):
                 avg_naive=round(row["avg_naive"], 2) if row["avg_naive"] is not None else None,
             ))
         return out
+    finally:
+        conn.close()
+
+
+def save_override(sku_id, original_qty, revised_qty, decision, reason="", user_role="owner", run_id=None, path=None):
+    """Persist a store owner's reorder approval or quantity override."""
+    conn = _prepare(path)
+    try:
+        created_at = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            "INSERT INTO overrides (run_id, sku_id, original_qty, revised_qty, decision, reason, user_role, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, str(sku_id), float(original_qty), float(revised_qty), str(decision),
+             str(reason or ""), str(user_role or "owner"), created_at),
+        )
+        conn.commit()
+        return dict(
+            id=cur.lastrowid, run_id=run_id, sku_id=str(sku_id),
+            original_qty=float(original_qty), revised_qty=float(revised_qty),
+            decision=str(decision), reason=str(reason or ""),
+            user_role=str(user_role or "owner"), created_at=created_at,
+        )
+    finally:
+        conn.close()
+
+
+def list_overrides(sku_id=None, limit=50, path=None):
+    """Return persisted reorder overrides, newest first."""
+    conn = _prepare(path)
+    try:
+        if sku_id:
+            rows = conn.execute(
+                "SELECT * FROM overrides WHERE sku_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+                (str(sku_id), int(limit)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM overrides ORDER BY created_at DESC, id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [dict(r) for r in rows]
     finally:
         conn.close()

@@ -18,6 +18,28 @@ FEATURE_LABELS = {"discount": "discount %", "price": "shelf price",
                   "temp": "temperature", "holiday_lift": "holiday lift"}
 
 
+def _promo_elasticity(prod_hist):
+    """Estimate demand lift per unit discount from historical non-stockout sales."""
+    if prod_hist.empty or "discount" not in prod_hist.columns:
+        return 1.5
+    df = prod_hist
+    if "stockout" in df.columns:
+        df = df[df["stockout"].fillna(0) == 0]
+    disc = pd.to_numeric(df["discount"], errors="coerce").fillna(0.0)
+    sales = pd.to_numeric(df["sales"], errors="coerce")
+    promo_mask = (disc > 0) & sales.notna()
+    base_mask = (disc == 0) & sales.notna() & (sales > 0)
+    if not bool(promo_mask.any()) or not bool(base_mask.any()):
+        return 1.5
+    mean_promo = float(sales[promo_mask].mean())
+    mean_base = float(sales[base_mask].mean())
+    mean_disc = float(disc[promo_mask].mean())
+    if mean_base <= 0 or mean_disc <= 0:
+        return 1.5
+    elasticity = (mean_promo / mean_base - 1.0) / mean_disc
+    return round(float(np.clip(elasticity, 0.0, 6.0)), 2)
+
+
 def owner_view(res, hist, end, policy=None, products=None, data_source="synthetic"):
     products = products or PRODUCTS
     policy = policy or {}
@@ -71,6 +93,7 @@ def owner_view(res, hist, end, policy=None, products=None, data_source="syntheti
         if status in ("Healthy", "Overstock"): qty = 0
         items.append(dict(id=p["id"], name=p.get("name", p["id"]), category=p.get("category", "Unknown"), model=r["selected_model"],
                           price=price, lead=L, shelf=shelf,
+                          promo_elasticity=_promo_elasticity(prod_hist),
                           stock=stock, on_order=int(p.get("on_order", 0)), cost=cost, service_level=float(p.get("service_level") or service_level),
                           cover_days=cover, forecast_7=int(fc[:7].sum()), forecast_28=int(fc.sum()), demand_lead=int(dem_L),
                           demand_lead_upper=int(round(dem_L_hi)), stockout_risk=risk, near_reorder=near,

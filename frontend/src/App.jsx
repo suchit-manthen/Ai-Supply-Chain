@@ -2,50 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Owner from './Owner.jsx'
 import Analyst from './Analyst.jsx'
 import Simulator from './Simulator.jsx'
-import Login, { clearSession, createSession, readSession, saveSession } from './Login.jsx'
 import { BrandMark, Icon } from './ui.jsx'
 
 const when = iso => (iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null)
 
-const NAV_ITEMS = {
-  owner: [
-    { id: 'owner', label: 'Store overview', icon: 'store' },
-  ],
-  analyst: [
-    { id: 'analyst', label: 'Model workbench', icon: 'chart' },
-    { id: 'simulator', label: 'Simulator', icon: 'sliders' },
-  ],
-}
-
-function LoginScreen({ onSignIn }) {
-  return <Login onSignIn={account => onSignIn(createSession(account))} />
-}
+const NAV_ITEMS = [
+  { id: 'owner', label: 'Store overview', icon: 'store' },
+  { id: 'analyst', label: 'Model workbench', icon: 'chart' },
+  { id: 'simulator', label: 'Simulator', icon: 'sliders' },
+]
 
 export default function App() {
-  const [user, setUser] = useState(readSession)
-
-  const signIn = session => {
-    saveSession(session)
-    setUser(session)
-  }
-
-  const signOut = () => {
-    clearSession()
-    setUser(null)
-  }
-
-  if (!user) return <LoginScreen onSignIn={signIn} />
-  return <Workspace key={user.email} user={user} onSignOut={signOut} />
-}
-
-function Workspace({ user, onSignOut }) {
-  const defaultTab = user.role === 'analyst' ? 'analyst' : 'owner'
-  const [tab, setTab] = useState(defaultTab)
+  const [tab, setTab] = useState('owner')
   const [state, setState] = useState({ status: 'loading', progress: 0, data_source: 'synthetic' })
   const [data, setData] = useState({})
+  const [uploadError, setUploadError] = useState('')
+  const fileRef = useRef(null)
   const stopRef = useRef(false)
   const timerRef = useRef(null)
-  const navItems = NAV_ITEMS[user.role] || NAV_ITEMS.owner
 
   const poll = useCallback(async function run() {
     try {
@@ -79,6 +53,7 @@ function Workspace({ user, onSignOut }) {
   }, [poll])
 
   const startTraining = useCallback((endpoint, body) => {
+    setUploadError('')
     setState(current => ({ ...current, status: 'training', progress: 0, retraining: true }))
     fetch(endpoint, {
       method: 'POST',
@@ -93,55 +68,80 @@ function Workspace({ user, onSignOut }) {
       .catch(() => setState({ status: 'offline' }))
   }, [poll])
 
-  const retrain = useCallback(() => startTraining('/api/retrain'), [startTraining])
+  const handleCsvUpload = async event => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setUploadError('')
+    const form = new FormData()
+    form.append('file', file)
+    setState(current => ({ ...current, status: 'training', progress: 0, retraining: true }))
+    try {
+      const response = await fetch('/api/upload', { method: 'POST', body: form })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok || payload.ok === false) {
+        setUploadError(payload.error || 'Could not process uploaded CSV.')
+        poll()
+        return
+      }
+      poll()
+    } catch {
+      setUploadError('Upload failed — check that the backend is running.')
+      poll()
+    }
+  }
 
+  const retrain = useCallback(() => startTraining('/api/retrain'), [startTraining])
   const training = state.status === 'training'
+  const isSynthetic = !state.data_source || state.data_source === 'synthetic'
 
   return (
     <div className="app-shell">
       <header className="appbar">
         <div className="appbar-inner">
-          <button type="button" className="brand" onClick={() => setTab(defaultTab)} aria-label="Go to workspace home">
-            <BrandMark size={40} />
+          <button type="button" className="brand" onClick={() => setTab('owner')} aria-label="Go to store overview">
+            <BrandMark size={32} />
             <span className="brand-copy"><b>StockSense</b><small>Demand forecasting and inventory</small></span>
           </button>
 
           <nav className="tabs" aria-label="Primary navigation">
-            {navItems.map(item => <button key={item.id} className={'tab ' + (tab === item.id ? 'on' : '')}
+            {NAV_ITEMS.map(item => <button key={item.id} className={'tab ' + (tab === item.id ? 'on' : '')}
               onClick={() => setTab(item.id)}>
-              <Icon name={item.icon} size={16} /><span>{item.label}</span>
+              <Icon name={item.icon} size={15} /><span>{item.label}</span>
             </button>)}
           </nav>
-
-          <div className="appbar-actions">
-            <div className="account">
-              <span className={`avatar ${user.role}`}>{user.initials || user.name?.slice(0, 2)?.toUpperCase() || 'SS'}</span>
-              <span className="account-copy"><b>{user.name}</b><small>{user.roleLabel}</small></span>
-              <button type="button" className="signout" onClick={onSignOut} title="Sign out"><Icon name="logout" size={16} /><span>Sign out</span></button>
-            </div>
-          </div>
         </div>
       </header>
 
       <main className="app-main">
         <div className="contextbar">
           <div className="context-left">
-            <span className="demo-pill">Demo data</span>
-            <span className="context-text">Synthetic supermarket sales{state.status === 'ready' && when(state.trained_at) ? ` · models trained ${when(state.trained_at)}` : ''}</span>
+            <span className="demo-pill">{isSynthetic ? 'Demo data' : 'Real CSV data'}</span>
+            <span className="context-text">
+              {isSynthetic ? 'Synthetic supermarket sales' : `Dataset: ${state.data_source}`}
+              {state.status === 'ready' && when(state.trained_at) ? ` · models trained ${when(state.trained_at)}` : ''}
+            </span>
           </div>
           <div className="context-actions">
-            {state.status === 'ready' && user.role === 'analyst' &&
-              <button type="button" className="ow-btn ow-btn-ghost" onClick={() => startTraining('/api/train', { source: 'synthetic' })} disabled={training}>
+            <input ref={fileRef} type="file" accept=".csv" hidden onChange={handleCsvUpload} />
+            <button type="button" className="ow-btn ow-btn-ghost" onClick={() => fileRef.current?.click()} disabled={training}>
+              <Icon name="upload" size={14} /> Upload CSV
+            </button>
+            {state.status === 'ready' && (
+              <button type="button" className="ow-btn ow-btn-ghost" onClick={retrain} disabled={training}>
                 <Icon name="refresh" size={14} /> Retrain models
-              </button>}
+              </button>
+            )}
           </div>
         </div>
+
+        {uploadError && <div className="ow-form-error" role="alert" style={{ marginBottom: 14 }}>{uploadError}</div>}
 
         {tab === 'simulator' ? (
           <Simulator />
         ) : state.status === 'ready' ? (
           tab === 'owner'
-            ? <Owner d={data.owner} onRetrain={retrain} />
+            ? <Owner d={data.owner} />
             : <Analyst d={data.analyst} run={{ run_id: state.run_id, trained_at: state.trained_at }} />
         ) : (
           <div className="load">
@@ -149,8 +149,11 @@ function Workspace({ user, onSignOut }) {
               <>
                 <span className="load-icon"><Icon name="chart" size={22} /></span>
                 <h2>No forecasts yet</h2>
-                <p className="sub">Train the four models on the demo catalog to populate the dashboard.</p>
-                <button className="ow-btn ow-btn-primary" onClick={() => startTraining('/api/train', { source: 'synthetic' })}>Train models</button>
+                <p className="sub">Train on the demo catalog or upload your own daily sales CSV.</p>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 16 }}>
+                  <button className="ow-btn ow-btn-primary" onClick={() => startTraining('/api/train', { source: 'synthetic' })}>Train demo models</button>
+                  <button className="ow-btn ow-btn-ghost" onClick={() => fileRef.current?.click()}>Upload CSV</button>
+                </div>
               </>
             ) : (
               <>
