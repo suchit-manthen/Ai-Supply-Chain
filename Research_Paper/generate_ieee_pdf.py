@@ -32,6 +32,7 @@ try:
     pdfmetrics.registerFont(TTFont("TNR-B", str(FONT_DIR / "timesbd.ttf")))
     pdfmetrics.registerFont(TTFont("TNR-I", str(FONT_DIR / "timesi.ttf")))
     pdfmetrics.registerFont(TTFont("TNR-BI", str(FONT_DIR / "timesbi.ttf")))
+    pdfmetrics.registerFontFamily("TNR", normal="TNR", bold="TNR-B", italic="TNR-I", boldItalic="TNR-BI")
     PDF_FONT = "TNR"
 except Exception:
     PDF_FONT = "Times-Roman"
@@ -83,8 +84,8 @@ def esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def P(text, style=BODY):
-    return Paragraph(esc(text), style)
+def P(text, style=BODY, markup=False):
+    return Paragraph(text if markup else esc(text), style)
 
 
 def H(text):
@@ -195,7 +196,7 @@ def build_story():
 
     story.append(SH("D. Intermittent Demand"))
     story.append(P("Many retail SKUs, especially slow movers and spare parts, exhibit intermittent demand with long zero runs. Paranthaman et al. [9] compare Croston's method, exponential smoothing, ARIMA, neural networks, Prophet, the Syntetos-Boylan Approximation, and moving averages on a real spare-part supply chain. The evaluation considers accuracy and bias and identifies the most suitable model for practical applications. The study is valuable because it compares classical and machine-learning methods on the same intermittent-demand problem, but it focuses on forecasting rather than the downstream inventory policy."))
-    story.append(P("Mirshahi et al. [10] propose a two-step framework that combines convolutional neural networks with XGBoost for intermittent demand. Three architectures&mdash;dual CNN, hybrid CNN-XGBoost, and a fully XGBoost-based model&mdash;are evaluated on 4,406 raw materials from a tailor-made production company using MAE, RMSE, R², and zero-prediction accuracy. The results indicate that the fully XGBoost model yields lower errors, while the hybrid model achieves superior explanatory power. The study shows that the best architecture depends on whether accuracy or interpretability is the primary objective."))
+    story.append(P("Mirshahi et al. [10] propose a two-step framework that combines convolutional neural networks with XGBoost for intermittent demand. Three architectures&mdash;dual CNN, hybrid CNN-XGBoost, and a fully XGBoost-based model&mdash;are evaluated on 4,406 raw materials from a tailor-made production company using MAE, RMSE, R², and zero-prediction accuracy. The results indicate that the fully XGBoost model yields lower errors, while the hybrid model achieves superior explanatory power. The study shows that the best architecture depends on whether accuracy or interpretability is the primary objective.", markup=True))
     story.append(P("Tsantilis et al. [11] introduce a tokenization-free GPT-2 mechanism for intermittent demand forecasting. The approach avoids hand-crafted tokenization and learns patterns directly from the series, which is relevant when demand is sparse and irregular. The work illustrates the growing interest in foundation-model-style architectures for structured time series. Its practical adoption is constrained by computational cost and the limited availability of long, clean intermittent series."))
 
     story.append(SH("E. Data Quality and Governance"))
@@ -210,13 +211,13 @@ def build_story():
     story.append(P("A methodological concern is evaluation. Many studies report a single aggregate metric, often on a private dataset, and few report rolling-origin validation, per-SKU results, or uncertainty. This makes cross-study comparison difficult and creates a gap between reported accuracy and operational reliability. The project under review addresses this gap by comparing four model families per SKU on identical walk-forward windows and by reporting per-SKU selection rather than a single global winner."))
 
     story.append(H("IV. Research Gaps and Challenges"))
-    story.append(P("<b>G1&mdash;Per-SKU model selection under non-stationarity.</b> Most studies propose one model or one ensemble for all products [2], [3], [8]. Retail catalogs contain fast, slow, seasonal, and promotional SKUs whose best model can differ. Systematic per-SKU selection with leakage-safe validation remains underexplored."))
-    story.append(P("<b>G2&mdash;Stockout-censored demand.</b> Recorded sales are not demand when the shelf is empty. Data-quality reviews identify this risk [12], but many forecasting pipelines still train on censored values. Causal correction or censored-demand modeling is needed before model comparison."))
-    story.append(P("<b>G3&mdash;Intermittent demand and inventory integration.</b> Intermittent-demand methods are well studied [9]-[11], but their outputs are rarely connected to safety-stock and reorder decisions. Low-volume SKUs can have unstable percentage errors, so evaluation and inventory rules must adapt."))
-    story.append(P("<b>G4&mdash;Hierarchical coherence.</b> Retail forecasts must reconcile SKU, category, store, and regional levels. Recent graph and robust reconciliation methods [6], [7] are promising, but few end-to-end retail systems expose hierarchical forecasts through an operational dashboard."))
-    story.append(P("<b>G5&mdash;Uncertainty-aware inventory.</b> Point forecasts are insufficient for safety stock. Prediction intervals or probabilistic forecasts should feed the inventory policy, and interval calibration should be evaluated alongside point accuracy."))
-    story.append(P("<b>G6&mdash;Explainability and deployment.</b> Explainable models [2], [5] improve trust, but explanation quality, monitoring, drift detection, and human-in-the-loop review are not yet standard in retail deployments."))
-    story.append(P("<b>G7&mdash;Reproducibility and comparable evaluation.</b> Different datasets, horizons, and metrics prevent fair comparison. Public benchmarks, fixed splits, and reported per-SKU results would strengthen the evidence base."))
+    story.append(P("<b>G1&mdash;Per-SKU model selection under non-stationarity.</b> Most studies propose one model or one ensemble for all products [2], [3], [8]. Retail catalogs contain fast, slow, seasonal, and promotional SKUs whose best model can differ. Systematic per-SKU selection with leakage-safe validation remains underexplored.", markup=True))
+    story.append(P("<b>G2&mdash;Stockout-censored demand.</b> Recorded sales are not demand when the shelf is empty. Data-quality reviews identify this risk [12], but many forecasting pipelines still train on censored values. Causal correction or censored-demand modeling is needed before model comparison.", markup=True))
+    story.append(P("<b>G3&mdash;Intermittent demand and inventory integration.</b> Intermittent-demand methods are well studied [9]-[11], but their outputs are rarely connected to safety-stock and reorder decisions. Low-volume SKUs can have unstable percentage errors, so evaluation and inventory rules must adapt.", markup=True))
+    story.append(P("<b>G4&mdash;Hierarchical coherence.</b> Retail forecasts must reconcile SKU, category, store, and regional levels. Recent graph and robust reconciliation methods [6], [7] are promising, but few end-to-end retail systems expose hierarchical forecasts through an operational dashboard.", markup=True))
+    story.append(P("<b>G5&mdash;Uncertainty-aware inventory.</b> Point forecasts are insufficient for safety stock. Prediction intervals or probabilistic forecasts should feed the inventory policy, and interval calibration should be evaluated alongside point accuracy.", markup=True))
+    story.append(P("<b>G6&mdash;Explainability and deployment.</b> Explainable models [2], [5] improve trust, but explanation quality, monitoring, drift detection, and human-in-the-loop review are not yet standard in retail deployments.", markup=True))
+    story.append(P("<b>G7&mdash;Reproducibility and comparable evaluation.</b> Different datasets, horizons, and metrics prevent fair comparison. Public benchmarks, fixed splits, and reported per-SKU results would strengthen the evidence base.", markup=True))
 
     story.append(H("V. Relevance to the Proposed Project"))
     story.append(P("The project under review is a demand forecasting and inventory optimization prototype for a supermarket. It uses a synthetic but realistic catalog of 36 SKUs across 12 departments and three years of daily sales. The catalog includes fast-moving dairy and bakery items, seasonal products, and slow-moving pet and household SKUs. Daily demand is generated from weekday, seasonal, holiday, payday, promotion, temperature, and noise factors; promotions cover about 16% of days, and stockout days censor recorded sales. Before modeling, censored days are repaired with a causal same-weekday estimate from the previous four weeks, so the correction does not use future information."))

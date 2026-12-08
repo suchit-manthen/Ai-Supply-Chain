@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Area, Bar, BarChart, CartesianGrid, ComposedChart, Line,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -80,38 +80,61 @@ function WeekdayChart({ item }) {
 }
 
 function AddProductModal({ onClose, onSubmit, busy, error }) {
+  const dialogRef = useRef(null)
+  const pressedOutsideRef = useRef(false)
   const [form, setForm] = useState({
     name: '', category: 'General', price: '', cost: '', lead: 3,
     stock: '', on_order: 0, daily_demand: '', shelf: 30,
   })
   const set = (key, value) => setForm(current => ({ ...current, [key]: value }))
 
-  return <div className="ow-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="ow-modal" role="dialog" aria-modal="true" aria-labelledby="ow-add-title">
-      <div className="ow-modal-head">
-        <div><h2 id="ow-add-title">Add product</h2>
-          <p>Add a product to the catalog. The models will retrain to include it.</p></div>
-        <button type="button" className="ow-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
-      </div>
-      <form className="ow-form" onSubmit={event => { event.preventDefault(); onSubmit(form) }}>
-        <label className="ow-span2">Product name<input autoFocus value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Organic Orange Juice 1L" required /></label>
-        <label>Category<input value={form.category} onChange={e => set('category', e.target.value)} placeholder="Beverages" /></label>
-        <label>Average daily demand (units)<input type="number" min="1" step="1" value={form.daily_demand} onChange={e => set('daily_demand', e.target.value)} placeholder="80" required /></label>
-        <label>Unit selling price ($)<input type="number" min="0.01" step="0.01" value={form.price} onChange={e => set('price', e.target.value)} placeholder="3.50" required /></label>
-        <label>Unit cost ($)<input type="number" min="0" step="0.01" value={form.cost} onChange={e => set('cost', e.target.value)} placeholder="2.20" required /></label>
-        <label>Supplier lead time (days)<input type="number" min="1" max="60" step="1" value={form.lead} onChange={e => set('lead', e.target.value)} required /></label>
-        <label>Current stock (units)<input type="number" min="0" step="1" value={form.stock} onChange={e => set('stock', e.target.value)} placeholder="150" required /></label>
-        <label>Stock on order (units)<input type="number" min="0" step="1" value={form.on_order} onChange={e => set('on_order', e.target.value)} /></label>
-        <label>Shelf life (days)<input type="number" min="1" step="1" value={form.shelf} onChange={e => set('shelf', e.target.value)} /></label>
-        {error && <div className="ow-form-error ow-span2" role="alert">{error}</div>}
-        <div className="ow-modal-actions ow-span2">
-          <span className="ow-form-note"><Icon name="info" size={14} /> Adding a product retrains the full catalog. This takes a few minutes.</span>
-          <button type="button" className="ow-btn ow-btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="submit" className="ow-btn ow-btn-primary" disabled={busy}>{busy ? 'Adding product…' : 'Add product'}</button>
-        </div>
-      </form>
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+  }, [])
+
+  const isOutside = (event, dialog) => {
+    const rect = dialog.getBoundingClientRect()
+    return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom
+  }
+
+  return <dialog
+    ref={dialogRef}
+    className="ow-modal"
+    aria-labelledby="ow-add-title"
+    closedby="any"
+    onClose={onClose}
+    onPointerDown={event => {
+      if (dialogRef.current) pressedOutsideRef.current = isOutside(event, dialogRef.current)
+    }}
+    onPointerUp={event => {
+      if (dialogRef.current && pressedOutsideRef.current && isOutside(event, dialogRef.current)) onClose()
+      pressedOutsideRef.current = false
+    }}
+  >
+    <div className="ow-modal-head">
+      <div><h1 id="ow-add-title">Add product</h1>
+        <p>Add a product to the catalog. The models will retrain to include it.</p></div>
+      <button type="button" className="ow-icon-btn" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>
     </div>
-  </div>
+    <form className="ow-form" onSubmit={event => { event.preventDefault(); onSubmit(form) }}>
+      <label className="ow-span2">Product name<input autoFocus value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Organic Orange Juice 1L" required /></label>
+      <label>Category<input value={form.category} onChange={e => set('category', e.target.value)} placeholder="Beverages" /></label>
+      <label>Average daily demand (units)<input type="number" min="1" step="1" value={form.daily_demand} onChange={e => set('daily_demand', e.target.value)} placeholder="80" required /></label>
+      <label>Unit selling price ($)<input type="number" min="0.01" step="0.01" value={form.price} onChange={e => set('price', e.target.value)} placeholder="3.50" required /></label>
+      <label>Unit cost ($)<input type="number" min="0" step="0.01" value={form.cost} onChange={e => set('cost', e.target.value)} placeholder="2.20" required /></label>
+      <label>Supplier lead time (days)<input type="number" min="1" max="60" step="1" value={form.lead} onChange={e => set('lead', e.target.value)} required /></label>
+      <label>Current stock (units)<input type="number" min="0" step="1" value={form.stock} onChange={e => set('stock', e.target.value)} placeholder="150" required /></label>
+      <label>Stock on order (units)<input type="number" min="0" step="1" value={form.on_order} onChange={e => set('on_order', e.target.value)} /></label>
+      <label>Shelf life (days)<input type="number" min="1" step="1" value={form.shelf} onChange={e => set('shelf', e.target.value)} /></label>
+      {error && <div className="ow-form-error ow-span2" role="alert">{error}</div>}
+      <div className="ow-modal-actions ow-span2">
+        <span className="ow-form-note"><Icon name="info" size={14} /> Adding a product retrains the full catalog. This takes a few minutes.</span>
+        <button type="button" className="ow-btn ow-btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="submit" className="ow-btn ow-btn-primary" disabled={busy}>{busy ? 'Adding product…' : 'Add product'}</button>
+      </div>
+    </form>
+  </dialog>
 }
 
 export default function Owner({ d, onRetrain }) {
@@ -298,7 +321,7 @@ export default function Owner({ d, onRetrain }) {
         <label className="ow-filter"><Icon name="target" size={14} /><select value={status} onChange={event => setStatus(event.target.value)}>{['All', 'Running low', 'Reorder now', 'Overstocked', 'Healthy'].map(value => <option key={value} value={value}>{value === 'All' ? 'All statuses' : value}</option>)}</select></label>
         <span className="ow-toolbar-count">{filtered.length} shown</span>
       </div>
-      <div className="ow-table-wrap">
+      <div className="ow-table-wrap" tabIndex={0} role="region" aria-label="Products catalog">
         <table className="ow-table">
           <thead><tr><th>Product</th><th>Stock</th><th>Days left</th><th>Next 28 days</th><th>Status</th><th>Order</th><th>Value</th></tr></thead>
           <tbody>
